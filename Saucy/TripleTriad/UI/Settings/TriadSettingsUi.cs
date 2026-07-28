@@ -18,14 +18,14 @@ internal static class TriadSettingsUi
         var runTargetNpc = TriadRunTarget.Resolve();
 
         var enabled = TriadRunSession.ModuleEnabled;
-        if (ImGui.Checkbox("Enable automation", ref enabled))
+        if (ImGui.Checkbox("Enable", ref enabled))
         {
             if (enabled && !TriadNpcProximity.IsRelevantTriadNpcNearby())
             {
                 var npcName = TriadNpcProximity.ResolveTriadNpcForProximityCheck()?.Name;
                 DuoLog.Warning(string.IsNullOrEmpty(npcName)
-                    ? "No Triple Triad NPC nearby (maybe get closer if in front of one)."
-                    : $"No Triple Triad NPC nearby ({npcName}). Maybe get closer if you're in front of one.");
+                    ? "No Triple Triad NPC nearby. Move closer to the NPC you want to play."
+                    : $"No Triple Triad NPC nearby ({npcName}). Move closer to the NPC you want to play.");
             }
             else
             {
@@ -80,7 +80,7 @@ internal static class TriadSettingsUi
     {
         using var indent = ImRaii.PushIndent();
         var showOptimizerChatSpam = C.ShowOptimizerChatSpam;
-        if (ImGui.Checkbox("Show deck automation chat spam", ref showOptimizerChatSpam))
+        if (ImGui.Checkbox("Show deck automation messages in chat", ref showOptimizerChatSpam))
         {
             C.ShowOptimizerChatSpam = showOptimizerChatSpam;
             C.Save();
@@ -140,7 +140,7 @@ internal static class TriadSettingsUi
 
     private static void DrawDeckBody()
     {
-        if (TriadRun.profileGS.GetPlayerDecks()!.Count() == 0)
+        if (TriadRun.profileGS?.GetPlayerDecks() is not { } profileDecks || profileDecks.Count() == 0)
         {
             ImGui.TextWrapped("Challenge an NPC once to load your profile decks here.");
             return;

@@ -11,11 +11,10 @@ using static ECommons.GenericHelpers;
 
 namespace Saucy.OutOnALimb;
 
-public unsafe partial class LimbManager
+public unsafe partial class LimbManager(LimbConfig cfg)
 {
     private const GoldSaucerArcadeMachine Machine = GoldSaucerArcadeMachine.Limb;
     private const string MachineSanityThrottleKey = "Saucy.OutOnALimb.MachineSanityCheck";
-    private const int AimgHitThrottleMs = 500;
     private const uint WeakHit = 100;
     private const uint StrongHit = 400;
 
@@ -32,7 +31,7 @@ public unsafe partial class LimbManager
         [LimbDifficulty.Titan] = 41, [LimbDifficulty.Morbol] = 44, [LimbDifficulty.Cactuar] = 47
     };
     private readonly List<HitResult> Results = [];
-    public LimbConfig Cfg;
+    public LimbConfig Cfg = cfg;
 
     private bool Exit;
     private int MinIndex;
@@ -45,8 +44,6 @@ public unsafe partial class LimbManager
     private bool RecordMinIndex;
     private int? Request;
     private int RequestInput;
-
-    public LimbManager(LimbConfig conf) => Cfg = conf;
 
     private void ToggleModule(bool enabled)
     {
@@ -149,7 +146,7 @@ public unsafe partial class LimbManager
             return;
         }
 
-        DuoLog.Warning("No Out on a Limb machine nearby (maybe get closer if in front of one).");
+        DuoLog.Warning("No Out on a Limb machine nearby. Move closer to the machine.");
         DisableModule();
     }
 
