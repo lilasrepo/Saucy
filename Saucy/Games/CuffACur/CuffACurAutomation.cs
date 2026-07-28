@@ -29,7 +29,7 @@ public unsafe partial class CuffACurAutomation
                 return false;
             }
 
-            return ((AtkUnitBase*)addon)->IsVisible;
+            return ((AtkUnitBase*)addon.Address)->IsVisible;
         }
     }
 
@@ -100,7 +100,7 @@ public unsafe partial class CuffACurAutomation
 
                 if (addon != nint.Zero)
                 {
-                    var ui = (AtkUnitBase*)addon;
+                    var ui = (AtkUnitBase*)addon.Address;
 
                     if (ui->IsVisible && ui->UldManager.NodeListCount > 18)
                     {
@@ -290,7 +290,7 @@ public unsafe partial class CuffACurAutomation
             return;
         }
 
-        var ui = (AtkUnitBase*)addon;
+        var ui = (AtkUnitBase*)addon.Address;
         ImGuiEx.Text($"PunchingMachine visible: {ui->IsVisible}, nodes: {ui->UldManager.NodeListCount}");
         if (ui->IsVisible && ui->UldManager.NodeListCount > 18)
         {

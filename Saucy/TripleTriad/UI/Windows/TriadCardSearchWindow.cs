@@ -1,4 +1,4 @@
-using ImGuiNET;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
@@ -46,11 +46,10 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
         this.uiReaderCardList = uiReaderCardList;
         this.statsWindow = statsWindow;
 
-        // porting-note(api12): ImGui.NET's native factory/dtor are ImGuiTextFilter_ImGuiTextFilter / _destroy.
-        var searchFilterCardPtr = ImGuiNative.ImGuiTextFilter_ImGuiTextFilter(null);
+        var searchFilterCardPtr = ImGuiNative.ImGuiTextFilter(null);
         searchFilterCard = new(searchFilterCardPtr);
 
-        var searchFilterNpcPtr = ImGuiNative.ImGuiTextFilter_ImGuiTextFilter(null);
+        var searchFilterNpcPtr = ImGuiNative.ImGuiTextFilter(null);
         searchFilterNpc = new(searchFilterNpcPtr);
 
         uiReaderCardList.OnVisibilityChanged += _ => UpdateWindowData();
@@ -85,8 +84,8 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
     public void Dispose()
     {
-        ImGuiNative.ImGuiTextFilter_destroy(searchFilterCard.NativePtr);
-        ImGuiNative.ImGuiTextFilter_destroy(searchFilterNpc.NativePtr);
+        ImGuiNative.Destroy(searchFilterCard.Handle);
+        ImGuiNative.Destroy(searchFilterNpc.Handle);
     }
 
     internal void SyncVisibility() => UpdateWindowData();

@@ -373,7 +373,7 @@ internal static class TriadOptimizedDeckCacheStore
 
     private static ulong GetLocalContentId()
     {
-        if (!Svc.ClientState.IsLoggedIn || Svc.PlayerState.IsLoaded == 0)
+        if (!Svc.ClientState.IsLoggedIn || !Svc.PlayerState.IsLoaded)
         {
             return 0;
         }
@@ -564,7 +564,7 @@ internal static class TriadOptimizedDeckCacheStore
 
     private static void StampCharacterMetadata(TriadOptimizedDeckCacheFile file)
     {
-        if (Svc.PlayerState.IsLoaded == 0 || activeContentId == 0 || Svc.ClientState.LocalContentId != activeContentId)
+        if (!Svc.PlayerState.IsLoaded || activeContentId == 0 || Svc.ClientState.LocalContentId != activeContentId)
         {
             return;
         }
@@ -589,7 +589,7 @@ internal static class TriadOptimizedDeckCacheStore
                 : $"{file.CharacterName} @ {worldName}";
         }
 
-        if (isCurrentCharacter && Svc.PlayerState.IsLoaded != 0 && Svc.ClientState.LocalContentId == contentId)
+        if (isCurrentCharacter && Svc.PlayerState.IsLoaded && Svc.ClientState.LocalContentId == contentId)
         {
             // porting-note(api12): no Lumina HomeWorld RowRef on API12 PlayerState — resolve via Dalamud LocalPlayer.
             var worldName = ResolveWorldName(Svc.ClientState.LocalPlayer?.HomeWorld.RowId ?? 0);

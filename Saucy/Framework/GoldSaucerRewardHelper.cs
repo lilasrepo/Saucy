@@ -71,7 +71,7 @@ internal static unsafe class GoldSaucerRewardHelper
     {
         try
         {
-            var uiModule = (UIModule*)Svc.GameGui.GetUIModule();
+            var uiModule = (UIModule*)Svc.GameGui.GetUIModule().Address;
             if (uiModule == null)
             {
                 return false;
