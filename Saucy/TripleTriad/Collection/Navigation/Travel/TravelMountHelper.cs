@@ -22,9 +22,9 @@ internal static unsafe class TravelMountHelper
 
     public static bool IsFlyingUnlocked()
     {
-        // porting-note(api12/B1): PlayerState.CanFly is a 7.5 addition absent from API12 FCS.
-        // Stub to false → auto-travel uses ground mount only on TC 7.1. TODO(api12): wire the 7.1 CanFly source.
-        return false;
+        // porting-note(api13): restored 2026-09-02 — PlayerState.CanFly exists in CS 6966
+        var uiState = UIState.Instance();
+        return uiState != null && uiState->PlayerState.CanFly;
     }
 
     public static bool IsMountUnlocked(uint mountId) =>
