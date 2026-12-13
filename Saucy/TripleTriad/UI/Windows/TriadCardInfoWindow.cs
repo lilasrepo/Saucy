@@ -152,7 +152,7 @@ public class TriadCardInfoWindow : Window, IDisposable
                 ImGui.AlignTextToFramePadding();
             }
 
-            ImGui.Text("Reward from:");
+            ImGui.Text(TcLoc.T("Reward from:"));
 
             if (selectedCardInfo != null && rewardNpc != null && rewardNpcInfo != null && rewardNpcInfo.Location != null)
             {
@@ -178,7 +178,7 @@ public class TriadCardInfoWindow : Window, IDisposable
             }
             else
             {
-                ImGui.TextColored(colorGray, "Not available");
+                ImGui.TextColored(colorGray, TcLoc.T("Not available"));
             }
         }
     }
@@ -194,7 +194,7 @@ public class TriadCardInfoWindow : Window, IDisposable
         if (ImGui.IsItemHovered())
         {
             ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            ImGui.SetTooltip("Show in NPC tab");
+            ImGui.SetTooltip(TcLoc.T("Show in NPC tab"));
         }
     }
 

@@ -93,14 +93,14 @@ internal static class PluginDependenciesUi
 
         if (showAddRepo)
         {
-            if (ImGui.Button("Add repository"))
+            if (ImGui.Button(TcLoc.L("Add repository")))
             {
                 TryAddRepository(entry);
             }
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip($"Add {entry.PrimaryRepositoryUrl} to Custom Plugin Repositories.");
+                ImGui.SetTooltip(TcLoc.T($"Add {entry.PrimaryRepositoryUrl} to Custom Plugin Repositories."));
             }
 
             firstButton = false;
@@ -113,14 +113,14 @@ internal static class PluginDependenciesUi
                 ImGui.SameLine();
             }
 
-            if (ImGui.Button("Install plugin"))
+            if (ImGui.Button(TcLoc.L("Install plugin")))
             {
                 TryInstallPlugin(entry);
             }
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip($"Install {entry.DisplayName} from its plugin repository.");
+                ImGui.SetTooltip(TcLoc.T($"Install {entry.DisplayName} from its plugin repository."));
             }
         }
 
@@ -182,7 +182,7 @@ internal static class PluginDependenciesUi
             case DependencyState.InstalledNotLoaded:
                 DrawStatusLine(FontAwesomeIcon.ExclamationTriangle, ImGuiColors.DalamudYellow, "Installed but not loaded");
                 ImGui.SameLine();
-                if (ImGui.Button("Open installer"))
+                if (ImGui.Button(TcLoc.L("Open installer")))
                 {
                     Svc.PluginInterface.OpenPluginInstallerTo(PluginInstallerOpenKind.InstalledPlugins, string.Empty);
                 }

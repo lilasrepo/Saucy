@@ -13,11 +13,11 @@ internal static class TriadCacheSettingsUi
         {
             if (Svc.ClientState.IsLoggedIn)
             {
-                ImGui.TextDisabled("No cached decks yet.");
+                ImGui.TextDisabled(TcLoc.T("No cached decks yet."));
             }
             else
             {
-                ImGui.TextDisabled("Log in to view cached decks.");
+                ImGui.TextDisabled(TcLoc.T("Log in to view cached decks."));
             }
         }
         else
@@ -61,7 +61,7 @@ internal static class TriadCacheSettingsUi
     {
         if (character.Entries.Count == 0)
         {
-            ImGui.TextDisabled("No optimized decks saved for this character yet.");
+            ImGui.TextDisabled(TcLoc.T("No optimized decks saved for this character yet."));
             return;
         }
 
@@ -106,7 +106,7 @@ internal static class TriadCacheSettingsUi
     {
         var ctrlHeld = ImGui.GetIO().KeyCtrl;
         using var clearDisabled = ImRaii.Disabled(!ctrlHeld);
-        if (ImGui.Button("Clear deck cache for this character"))
+        if (ImGui.Button(TcLoc.L("Clear deck cache for this character")))
         {
             TriadOptimizedDeckCacheStore.ClearActiveCharacter();
         }
@@ -115,8 +115,8 @@ internal static class TriadCacheSettingsUi
         {
             ImGui.SetTooltip(
                 ctrlHeld
-                    ? "Deletes OptimizedDeckCache.json for the logged-in character."
-                    : "Hold Ctrl while clicking to clear the cache for this character.");
+                    ? TcLoc.T("Deletes OptimizedDeckCache.json for the logged-in character.")
+                    : TcLoc.T("Hold Ctrl while clicking to clear the cache for this character."));
         }
     }
 }

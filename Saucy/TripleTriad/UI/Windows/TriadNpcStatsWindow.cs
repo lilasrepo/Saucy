@@ -61,27 +61,27 @@ public class TriadNpcStatsWindow : Window, IDisposable
             var savedStats = statTracker.GetNpcStatsOrDefault(npcInfo);
             var numMatches = savedStats.GetNumMatches();
 
-            ImGui.Text($"Matches tracked: {numMatches}");
+            ImGui.Text(TcLoc.T($"Matches tracked: {numMatches}"));
             ImGui.Spacing();
 
-            ImGui.Text("Game stats:");
+            ImGui.Text(TcLoc.T("Game stats:"));
             ImGui.Indent();
-            ImGui.Text($"{savedStats.NumWins} wins,");
+            ImGui.Text(TcLoc.T($"{savedStats.NumWins} wins,"));
             ImGui.SameLine();
-            ImGui.Text($"{savedStats.NumDraws} draws,");
+            ImGui.Text(TcLoc.T($"{savedStats.NumDraws} draws,"));
             ImGui.SameLine();
-            ImGui.Text($"{savedStats.NumLosses} losses");
+            ImGui.Text(TcLoc.T($"{savedStats.NumLosses} losses"));
             if (numMatches > 0)
             {
                 var winPctDesc = (1.0f * savedStats.NumWins / numMatches).ToString("P1").Replace("%", "%%");
-                ImGui.TextColored(colorValue, $"{winPctDesc} wins");
+                ImGui.TextColored(colorValue, TcLoc.T($"{winPctDesc} wins"));
             }
             ImGui.Unindent();
             ImGui.Spacing();
 
-            ImGui.Text("Reward stats:");
+            ImGui.Text(TcLoc.T("Reward stats:"));
             ImGui.Indent();
-            ImGui.Text($"MGP: {savedStats.NumCoins}");
+            ImGui.Text(TcLoc.T($"MGP: {savedStats.NumCoins}"));
 
             var cardDB = TriadCardDB.Get();
             var gameCardDB = GameCardDB.Get();
@@ -93,7 +93,7 @@ public class TriadNpcStatsWindow : Window, IDisposable
                     var cardOb = cardDB.FindById(kvp.Key);
                     if (cardOb != null && cardOb.IsValid() && gameCardDB.mapCards.TryGetValue(kvp.Key, out var cardInfo))
                     {
-                        ImGui.Text($"{cardOb.Name} card: {kvp.Value}");
+                        ImGui.Text(TcLoc.T($"{cardOb.Name} card: {kvp.Value}"));
                         sumNetGain += kvp.Value * cardInfo.SaleValue;
 
                         if (savedStats.NumWins > 0)
@@ -110,13 +110,13 @@ public class TriadNpcStatsWindow : Window, IDisposable
             ImGui.Unindent();
             ImGui.Spacing();
 
-            ImGui.Text("MGP per match:");
+            ImGui.Text(TcLoc.T("MGP per match:"));
             ImGui.SameLine();
             if (numMatches > 0)
             {
                 ImGui.TextColored(colorValue, $"{(1.0f * sumNetGain / numMatches):0.#}");
                 ImGui.SameLine();
-                ImGuiComponents.HelpMarker("Includes MGP from selling cards");
+                ImGuiComponents.HelpMarker(TcLoc.T("Includes MGP from selling cards"));
             }
             else
             {
@@ -125,19 +125,19 @@ public class TriadNpcStatsWindow : Window, IDisposable
 
             ImGui.NewLine();
 
-            if (ImGui.Button("Copy"))
+            if (ImGui.Button(TcLoc.L("Copy")))
             {
                 CopyStatstoClipboard(savedStats);
             }
             ImGui.SameLine();
-            if (ImGui.Button("Reset"))
+            if (ImGui.Button(TcLoc.L("Reset")))
             {
                 statTracker.RemoveNpcStats(npcInfo);
             }
         }
         else
         {
-            ImGui.Text("NPC stats");
+            ImGui.Text(TcLoc.T("NPC stats"));
             ImGui.SameLine();
             ImGui.TextColored(colorGray, "--");
         }

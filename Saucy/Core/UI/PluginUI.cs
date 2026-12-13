@@ -54,7 +54,7 @@ public unsafe partial class PluginUI : Window
 
         TitleBarButtons.Add(new()
         {
-            ShowTooltip = () => ImGui.SetTooltip("♥ Ko-fi (to support my gacha addiction)"),
+            ShowTooltip = () => ImGui.SetTooltip(TcLoc.T("♥ Ko-fi (to support my gacha addiction)")),
             Icon = FontAwesomeIcon.Heart,
             IconOffset = new(1, 1),
             Click = _ => ShellStart(KagekazuKofiUrl)
@@ -153,29 +153,29 @@ public unsafe partial class PluginUI : Window
 
     private void DrawSidebar()
     {
-        DrawSidebarHeader("MACHINES");
-        NavSelectable("Out on a Limb", NavItem.OutOnALimb);
-        NavSelectable("Cuff-a-Cur", NavItem.CuffACur);
+        DrawSidebarHeader(TcLoc.T("MACHINES"));
+        NavSelectable(TcLoc.L("Out on a Limb"), NavItem.OutOnALimb);
+        NavSelectable(TcLoc.L("Cuff-a-Cur"), NavItem.CuffACur);
 
         ImGui.Dummy(new(0, 6));
-        DrawSidebarHeader("GATES");
-        NavSelectable("Slice is Right", NavItem.SliceIsRight);
-        NavSelectable("Wind Blows", NavItem.AnyWayTheWindBlows);
-        NavSelectable("Air Force One", NavItem.AirForceOne);
+        DrawSidebarHeader(TcLoc.T("GATES"));
+        NavSelectable(TcLoc.L("Slice is Right"), NavItem.SliceIsRight);
+        NavSelectable(TcLoc.L("Wind Blows"), NavItem.AnyWayTheWindBlows);
+        NavSelectable(TcLoc.L("Air Force One"), NavItem.AirForceOne);
 
         ImGui.Dummy(new(0, 6));
-        DrawSidebarHeader("OTHER GAMES");
-        NavSelectable("Triple Triad", NavItem.TripleTriad);
-        NavSelectable("Mini-Cactpot", NavItem.MiniCactpot);
-        NavSelectable("Jumbo Cactpot", NavItem.JumboCactpot);
+        DrawSidebarHeader(TcLoc.T("OTHER GAMES"));
+        NavSelectable(TcLoc.L("Triple Triad"), NavItem.TripleTriad);
+        NavSelectable(TcLoc.L("Mini-Cactpot"), NavItem.MiniCactpot);
+        NavSelectable(TcLoc.L("Jumbo Cactpot"), NavItem.JumboCactpot);
 
         ImGui.Dummy(new(0, 6));
         ImGui.Separator();
-        NavSelectable("Stats", NavItem.Stats);
-        NavSelectable("About", NavItem.About);
+        NavSelectable(TcLoc.L("Stats"), NavItem.Stats);
+        NavSelectable(TcLoc.L("About"), NavItem.About);
         if (C.ShowDebugUi)
         {
-            NavSelectable("Debug", NavItem.Debug);
+            NavSelectable(TcLoc.L("Debug"), NavItem.Debug);
         }
 
         var style = ImGui.GetStyle();
@@ -190,12 +190,12 @@ public unsafe partial class PluginUI : Window
 
         ImGui.Separator();
         var on = C.SaucyThemeEnabled;
-        if (ImGui.Checkbox("Saucy theme", ref on))
+        if (ImGui.Checkbox(TcLoc.L("Saucy theme"), ref on))
         {
             C.SaucyThemeEnabled = on;
             C.Save();
         }
-        ImGui.TextDisabled("Designed by Wah");
+        ImGui.TextDisabled(TcLoc.T("Designed by Wah"));
     }
 
     private void NavSelectable(string label, NavItem item)
@@ -228,10 +228,10 @@ public unsafe partial class PluginUI : Window
 
     private static void DrawTriadPanel()
     {
-        DrawPanelHeader("Triple Triad");
+        DrawPanelHeader(TcLoc.T("Triple Triad"));
         ImGuiEx.EzTabBar("###Triad",
-            ("Main", TriadSettingsUi.Draw, null, false),
-            ("Cache", TriadCacheSettingsUi.Draw, null, false));
+            (TcLoc.L("Main"), TriadSettingsUi.Draw, null, false),
+            (TcLoc.L("Cache"), TriadCacheSettingsUi.Draw, null, false));
     }
 
     private static void DrawPanelHeader(string title, string? subtitle = null) =>
@@ -239,31 +239,31 @@ public unsafe partial class PluginUI : Window
 
     private void DrawDebugTab()
     {
-        ImGuiLayout.DrawCollapsingSection("Gold Saucer gate", ImGuiTreeNodeFlags.DefaultOpen, () =>
+        ImGuiLayout.DrawCollapsingSection(TcLoc.L("Gold Saucer gate"), ImGuiTreeNodeFlags.DefaultOpen, () =>
         {
             if (GoldSaucerManager.Instance() != null && GoldSaucerManager.Instance()->CurrentGFateDirector != null)
             {
                 var dir = GoldSaucerManager.Instance()->CurrentGFateDirector;
-                ImGui.Text($"GateType: {dir->GateType}");
-                ImGui.Text($"GatePositionType: {dir->GatePositionType}");
-                ImGui.Text($"Flags: {dir->Flags}");
+                ImGui.Text(TcLoc.T($"GateType: {dir->GateType}"));
+                ImGui.Text(TcLoc.T($"GatePositionType: {dir->GatePositionType}"));
+                ImGui.Text(TcLoc.T($"Flags: {dir->Flags}"));
             }
             else
             {
-                ImGui.TextDisabled("No active gate director.");
+                ImGui.TextDisabled(TcLoc.T("No active gate director."));
             }
         });
 
-        ImGuiLayout.DrawCollapsingSection("Triple Triad NPC menu", ImGuiTreeNodeFlags.DefaultOpen, () =>
+        ImGuiLayout.DrawCollapsingSection(TcLoc.L("Triple Triad NPC menu"), ImGuiTreeNodeFlags.DefaultOpen, () =>
         {
-            ImGui.Text($"Navigation active: {TriadMapNavigation.IsNavigationActive}");
-            ImGui.Text($"Awaiting triad start: {TriadMapNavigation.IsAwaitingTriadStartDialog()}");
+            ImGui.Text(TcLoc.T($"Navigation active: {TriadMapNavigation.IsNavigationActive}"));
+            ImGui.Text(TcLoc.T($"Awaiting triad start: {TriadMapNavigation.IsAwaitingTriadStartDialog()}"));
 
             var menuLines = new List<string>();
             SelectStringHelper.CollectTriadMenuDebugLines(menuLines);
             if (menuLines.Count == 0)
             {
-                ImGui.TextDisabled("No select string menu open.");
+                ImGui.TextDisabled(TcLoc.T("No select string menu open."));
             }
             else
             {

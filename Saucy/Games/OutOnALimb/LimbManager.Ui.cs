@@ -15,7 +15,7 @@ public unsafe partial class LimbManager
         var save = false;
 
         var enabled = C.IsModuleEnabled(ModuleNames.OutOnALimb);
-        if (ImGui.Checkbox("Enable", ref enabled))
+        if (ImGui.Checkbox(TcLoc.L("Enable"), ref enabled))
         {
             if (enabled && !IsAnyLimbMachineInRange())
             {
@@ -35,7 +35,7 @@ public unsafe partial class LimbManager
 
         ImGui.SameLine();
         ImGuiComponents.HelpMarker(
-            "Walk up to the Out on a Limb machine, set how many games to play, and Saucy runs them.");
+            TcLoc.T("Walk up to the Out on a Limb machine, set how many games to play, and Saucy runs them."));
 
         ImGui.Dummy(new(0, 4));
 
@@ -43,22 +43,22 @@ public unsafe partial class LimbManager
             GoldSaucerArcadeMachine.Limb,
             "Runs automatically when enabled at the Out on a Limb machine.");
 
-        SaucyTheme.DrawCard("Options", null, () =>
+        SaucyTheme.DrawCard(TcLoc.T("Options"), null, () =>
         {
-            ImGui.Checkbox("Stop at next double-down", ref Exit);
-            ImGui.TextDisabled("Cashes out at the next double-down and disables automation after the reward.");
-            ImGui.TextDisabled("Duty Finder ready also cashes out but leaves automation enabled.");
+            ImGui.Checkbox(TcLoc.L("Stop at next double-down"), ref Exit);
+            ImGui.TextDisabled(TcLoc.T("Cashes out at the next double-down and disables automation after the reward."));
+            ImGui.TextDisabled(TcLoc.T("Duty Finder ready also cashes out but leaves automation enabled."));
         });
 
-        SaucyTheme.DrawCard("Tuning", null, () =>
+        SaucyTheme.DrawCard(TcLoc.T("Tuning"), null, () =>
         {
             ImGui.SetNextItemWidth(120f);
-            save |= ImGuiEx.EnumCombo("Difficulty", ref Cfg.LimbDifficulty);
+            save |= ImGuiEx.EnumCombo(TcLoc.L("Difficulty"), ref Cfg.LimbDifficulty);
 
             ImGui.SetNextItemWidth(120f);
-            save |= ImGui.DragInt("Step", ref Cfg.Step, 0.05f);
+            save |= ImGui.DragInt(TcLoc.L("Step"), ref Cfg.Step, 0.05f);
             ImGui.SameLine();
-            if (ImGui.Button("Default##step"))
+            if (ImGui.Button(TcLoc.L("Default##step")))
             {
                 Cfg.Step = new LimbConfig().Step;
                 save = true;
@@ -66,14 +66,14 @@ public unsafe partial class LimbManager
 
             ImGui.SameLine();
             ImGuiComponents.HelpMarker(
-                "Spacing between probed cursor positions when searching for the sweet spot. " +
-                "Smaller = more precise but slower; the default works for most setups.");
+                TcLoc.T("Spacing between probed cursor positions when searching for the sweet spot. " +
+                "Smaller = more precise but slower; the default works for most setups."));
 
             ImGui.SetNextItemWidth(120f);
-            save |= ImGui.DragInt("Min seconds for another round", ref Cfg.MinSecondsForAnotherRound, 0.5f);
+            save |= ImGui.DragInt(TcLoc.L("Min seconds for another round"), ref Cfg.MinSecondsForAnotherRound, 0.5f);
             ImGui.SameLine();
             ImGuiComponents.HelpMarker(
-                "Always double down while the minigame timer is above this. Cash out when there is not enough time left for another round.");
+                TcLoc.T("Always double down while the minigame timer is above this. Cash out when there is not enough time left for another round."));
         });
 
         if (save)
@@ -92,11 +92,11 @@ public unsafe partial class LimbManager
                 var iCursor = 400 - cursor->Height;
                 if (iCursor > reference->Y && iCursor < reference->Y + Heights[Cfg.LimbDifficulty])
                 {
-                    ImGuiEx.Text("Cursor in target zone");
+                    ImGuiEx.Text(TcLoc.T("Cursor in target zone"));
                 }
 
-                ImGuiEx.Text($"Reference: {reference->Y}");
-                ImGuiEx.Text($"Cursor: {cursor->Height}");
+                ImGuiEx.Text(TcLoc.T($"Reference: {reference->Y}"));
+                ImGuiEx.Text(TcLoc.T($"Cursor: {cursor->Height}"));
             }
         }
         {
@@ -104,24 +104,24 @@ public unsafe partial class LimbManager
             {
                 var button = addon->GetComponentButtonById(24);
                 var cursor = GetCursor();
-                ImGuiEx.Text($"Cursor: {cursor}");
-                ImGui.Checkbox("Only request", ref OnlyRequest);
+                ImGuiEx.Text(TcLoc.T($"Cursor: {cursor}"));
+                ImGui.Checkbox(TcLoc.L("Only request"), ref OnlyRequest);
                 ImGui.SetNextItemWidth(100f);
-                ImGui.InputInt("Request input", ref RequestInput);
+                ImGui.InputInt(TcLoc.L("Request input"), ref RequestInput);
                 ImGui.SameLine();
-                if (ImGui.Button("Request"))
+                if (ImGui.Button(TcLoc.L("Request")))
                 {
                     Request = RequestInput;
                 }
 
                 ImGui.SameLine();
-                if (ImGui.Button("Reset"))
+                if (ImGui.Button(TcLoc.L("Reset")))
                 {
                     Request = null;
                 }
 
-                ImGuiEx.Text($"Button enabled: {button->IsEnabled}");
-                ImGuiEx.Text($"Seconds remaining: {LimbArcadeTimer.TryGetSecondsRemaining()?.ToString() ?? "n/a"}");
+                ImGuiEx.Text(TcLoc.T($"Button enabled: {button->IsEnabled}"));
+                ImGuiEx.Text(TcLoc.T($"Seconds remaining: {LimbArcadeTimer.TryGetSecondsRemaining()?.ToString() ?? "n/a"}"));
                 {
                     var na = AtkStage.Instance()->GetNumberArrayData(NumberArrayType.GoldSaucerArcadeMachine);
                     if (na != null)
@@ -131,13 +131,13 @@ public unsafe partial class LimbManager
                         {
                             parts[i] = $"[{i}]={na->IntArray[i]}";
                         }
-                        ImGuiEx.Text($"NumberArray.GoldSaucerArcadeMachine: {string.Join(", ", parts)}");
+                        ImGuiEx.Text(TcLoc.T($"NumberArray.GoldSaucerArcadeMachine: {string.Join(", ", parts)}"));
                     }
                 }
-                ImGuiEx.Text($"Health: {GetHealth(addon)}");
-                ImGuiEx.Text($"Hit pending: {GetHitPending(addon)}");
-                ImGuiEx.Text($"Pending: {PendingCursor}, previous health: {PreviousHealth}");
-                if (ImGui.Button("Click"))
+                ImGuiEx.Text(TcLoc.T($"Health: {GetHealth(addon)}"));
+                ImGuiEx.Text(TcLoc.T($"Hit pending: {GetHitPending(addon)}"));
+                ImGuiEx.Text(TcLoc.T($"Pending: {PendingCursor}, previous health: {PreviousHealth}"));
+                if (ImGui.Button(TcLoc.L("Click")))
                 {
                     if (button->IsEnabled)
                     {
@@ -147,9 +147,9 @@ public unsafe partial class LimbManager
                     }
                 }
 
-                ImGuiEx.Text($"Next: {Next}, MinIndex: {MinIndex}, rec={RecordMinIndex}");
-                ImGuiEx.Text($"Starting points:\n{StartingPoints.Print()}");
-                ImGuiEx.Text($"Results:\n{Results.Select(x => $"{x.Position}={x.Power}").Print("\n")}");
+                ImGuiEx.Text(TcLoc.T($"Next: {Next}, MinIndex: {MinIndex}, rec={RecordMinIndex}"));
+                ImGuiEx.Text(TcLoc.T($"Starting points:\n{StartingPoints.Print()}"));
+                ImGuiEx.Text(TcLoc.T($"Results:\n{Results.Select(x => $"{x.Position}={x.Power}").Print("\n")}"));
             }
         }
         {
@@ -157,29 +157,29 @@ public unsafe partial class LimbManager
             {
                 var entryCount = SelectStringHelper.TryGetArcadeMenuEntryCount(startMenu, out var count) ? count : -1;
                 ImGuiEx.Text(
-                    $"SelectString arcade yes/no={SelectStringHelper.IsArcadeYesnoMenu(startMenu)} entries={entryCount}");
+                    TcLoc.T($"SelectString arcade yes/no={SelectStringHelper.IsArcadeYesnoMenu(startMenu)} entries={entryCount}"));
             }
 
-            ImGuiEx.Text($"Play X: {GoldSaucerArcadeRunSession.PlayXTimes(Machine)}");
-            ImGuiEx.Text($"Interact pending: {ArcadeMachineSession.IsInteractPending(Machine)}");
+            ImGuiEx.Text(TcLoc.T($"Play X: {GoldSaucerArcadeRunSession.PlayXTimes(Machine)}"));
+            ImGuiEx.Text(TcLoc.T($"Interact pending: {ArcadeMachineSession.IsInteractPending(Machine)}"));
             if (ArcadeMachineSession.GetInteractPendingAge(Machine) is { } interactAge)
             {
-                ImGuiEx.Text($"Interact pending age: {interactAge.TotalSeconds:F1}s");
+                ImGuiEx.Text(TcLoc.T($"Interact pending age: {interactAge.TotalSeconds:F1}s"));
             }
-            ImGuiEx.Text($"Pending shutdown: {ArcadeMachineSession.IsPendingShutdown(Machine)}");
-            ImGuiEx.Text($"Playing final round: {ArcadeMachineSession.IsPlayingFinalRound(Machine)}");
-            ImGuiEx.Text($"Remaining: {GoldSaucerArcadeRunSession.GetRemaining(Machine)}");
-            ImGuiEx.Text($"Stop at double down (Exit): {Exit}");
-            ImGuiEx.Text($"Can automate yesno: {CanAutomateLimbYesno()}");
-            ImGuiEx.Text($"Duty finder defer: {GoldSaucerArcadeRunSession.IsStopForDutyFinder(Machine)}");
+            ImGuiEx.Text(TcLoc.T($"Pending shutdown: {ArcadeMachineSession.IsPendingShutdown(Machine)}"));
+            ImGuiEx.Text(TcLoc.T($"Playing final round: {ArcadeMachineSession.IsPlayingFinalRound(Machine)}"));
+            ImGuiEx.Text(TcLoc.T($"Remaining: {GoldSaucerArcadeRunSession.GetRemaining(Machine)}"));
+            ImGuiEx.Text(TcLoc.T($"Stop at double down (Exit): {Exit}"));
+            ImGuiEx.Text(TcLoc.T($"Can automate yesno: {CanAutomateLimbYesno()}"));
+            ImGuiEx.Text(TcLoc.T($"Duty finder defer: {GoldSaucerArcadeRunSession.IsStopForDutyFinder(Machine)}"));
             if (SelectYesnoHelper.TryGetVisible(out var yesno))
             {
                 var isDoubleDown = SelectYesnoHelper.IsArcadeDoubleDownYesno(yesno);
-                ImGuiEx.Text($"SelectYesno visible — double-down={isDoubleDown}");
+                ImGuiEx.Text(TcLoc.T($"SelectYesno visible — double-down={isDoubleDown}"));
             }
             else
             {
-                ImGuiEx.Text("SelectYesno: not visible");
+                ImGuiEx.Text(TcLoc.T("SelectYesno: not visible"));
             }
         }
     }

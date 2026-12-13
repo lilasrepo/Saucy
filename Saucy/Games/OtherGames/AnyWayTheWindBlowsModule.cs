@@ -74,19 +74,19 @@ public class AnyWayTheWindBlows : Module
 
                     if (Player.Position.X - Stage.SafeSpot.Position.X > 0.015)
                     {
-                        ImGui.Text("move left");
+                        ImGui.Text(TcLoc.T("move left"));
                     }
                     else if (Stage.SafeSpot.Position.X - Player.Position.X > 0.015)
                     {
-                        ImGui.Text("move right");
+                        ImGui.Text(TcLoc.T("move right"));
                     }
                     else if (Player.Position.Z < Stage.SafeSpot.Position.Z)
                     {
-                        ImGui.Text("move down");
+                        ImGui.Text(TcLoc.T("move down"));
                     }
                     else if (Player.Position.Z > Stage.SafeSpot.Position.Z)
                     {
-                        ImGui.Text("move up");
+                        ImGui.Text(TcLoc.T("move up"));
                     }
                 }
             }

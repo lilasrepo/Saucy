@@ -15,12 +15,12 @@ public unsafe partial class PluginUI
 {
     private void DrawCuffPanel()
     {
-        DrawPanelHeader("Cuff-a-Cur", "punch the cactuar");
+        DrawPanelHeader(TcLoc.T("Cuff-a-Cur"), TcLoc.T("punch the cactuar"));
         if (C.ShowDebugUi)
         {
             ImGuiEx.EzTabBar("###Cuff",
-                ("Main", CuffACurAutomation.DrawSettings, null, false),
-                ("Debug", CuffACurAutomation.DrawDebug, null, false));
+                (TcLoc.L("Main"), CuffACurAutomation.DrawSettings, null, false),
+                (TcLoc.L("Debug"), CuffACurAutomation.DrawDebug, null, false));
         }
         else
         {
@@ -30,12 +30,12 @@ public unsafe partial class PluginUI
 
     private void DrawLimbPanel()
     {
-        DrawPanelHeader("Out on a Limb", "swing the hatchet");
+        DrawPanelHeader(TcLoc.T("Out on a Limb"), TcLoc.T("swing the hatchet"));
         if (C.ShowDebugUi)
         {
             ImGuiEx.EzTabBar("###Limb",
-                ("Main", P.LimbManager.DrawSettings, null, false),
-                ("Debug", P.LimbManager.DrawDebug, null, false));
+                (TcLoc.L("Main"), P.LimbManager.DrawSettings, null, false),
+                (TcLoc.L("Debug"), P.LimbManager.DrawDebug, null, false));
         }
         else
         {
@@ -45,21 +45,21 @@ public unsafe partial class PluginUI
 
     private static void DrawSliceIsRightPanel()
     {
-        DrawPanelHeader("Slice is Right", "dodge the falling slices");
+        DrawPanelHeader(TcLoc.T("Slice is Right"), TcLoc.T("dodge the falling slices"));
         var enabled = C.IsModuleEnabled(ModuleNames.SliceIsRight);
-        if (ImGui.Checkbox("Enable##Slice", ref enabled))
+        if (ImGui.Checkbox(TcLoc.L("Enable##Slice"), ref enabled))
         {
             C.SetModuleEnabled(ModuleNames.SliceIsRight, enabled);
             C.Save();
         }
 
-        ImGui.TextWrapped("Draws slice and AoE markers during the GATE.");
+        ImGui.TextWrapped(TcLoc.T("Draws slice and AoE markers during the GATE."));
 
         if (enabled)
         {
             using var indent = ImRaii.PushIndent();
             var autoMove = C.GoldSaucerGates.SliceIsRightAutoMovement;
-            if (ImGui.Checkbox("Automatic movement (Boss Mod VBM AI)##SliceAuto", ref autoMove))
+            if (ImGui.Checkbox(TcLoc.L("Automatic movement (Boss Mod VBM AI)##SliceAuto"), ref autoMove))
             {
                 C.GoldSaucerGates.SliceIsRightAutoMovement = autoMove;
                 C.Save();
@@ -67,31 +67,31 @@ public unsafe partial class PluginUI
 
             if (autoMove)
             {
-                SaucyTheme.TextMuted("Activates the VBM AI preset so Boss Mod's Slice is Right module can path you out of hazards.");
+                SaucyTheme.TextMuted(TcLoc.T("Activates the VBM AI preset so Boss Mod's Slice is Right module can path you out of hazards."));
             }
         }
 
         ImGui.Dummy(new(0, 4));
-        SaucyTheme.DrawCard("Dependencies", "Optional integrations", GoldSaucerGateDependenciesUi.DrawSliceIsRight);
+        SaucyTheme.DrawCard(TcLoc.T("Dependencies"), TcLoc.T("Optional integrations"), GoldSaucerGateDependenciesUi.DrawSliceIsRight);
     }
 
     private static void DrawWindBlowsPanel()
     {
-        DrawPanelHeader("Any Way the Wind Blows", "statistical safe spot");
+        DrawPanelHeader(TcLoc.T("Any Way the Wind Blows"), TcLoc.T("statistical safe spot"));
         var enabled = C.IsModuleEnabled(ModuleNames.AnyWayTheWindBlows);
-        if (ImGui.Checkbox("Enable##Wind", ref enabled))
+        if (ImGui.Checkbox(TcLoc.L("Enable##Wind"), ref enabled))
         {
             C.SetModuleEnabled(ModuleNames.AnyWayTheWindBlows, enabled);
             C.Save();
         }
 
-        ImGui.TextWrapped("Shows the statistical safe spot during the GATE.");
+        ImGui.TextWrapped(TcLoc.T("Shows the statistical safe spot during the GATE."));
 
         if (enabled)
         {
             using var indent = ImRaii.PushIndent();
             var autoMove = C.GoldSaucerGates.WindBlowsAutoMovement;
-            if (ImGui.Checkbox("Automatic movement (vnavmesh)##WindAuto", ref autoMove))
+            if (ImGui.Checkbox(TcLoc.L("Automatic movement (vnavmesh)##WindAuto"), ref autoMove))
             {
                 C.GoldSaucerGates.WindBlowsAutoMovement = autoMove;
                 C.Save();
@@ -99,22 +99,22 @@ public unsafe partial class PluginUI
 
             if (autoMove)
             {
-                SaucyTheme.TextMuted("Pathfinds you onto the safe spot while you are off it.");
+                SaucyTheme.TextMuted(TcLoc.T("Pathfinds you onto the safe spot while you are off it."));
             }
         }
 
         ImGui.Dummy(new(0, 4));
-        SaucyTheme.DrawCard("Dependencies", "Optional integrations", GoldSaucerGateDependenciesUi.DrawWindBlows);
+        SaucyTheme.DrawCard(TcLoc.T("Dependencies"), TcLoc.T("Optional integrations"), GoldSaucerGateDependenciesUi.DrawWindBlows);
     }
 
     private static void DrawAirForcePanel()
     {
-        DrawPanelHeader("Air Force One", "ride shooting minigame");
+        DrawPanelHeader(TcLoc.T("Air Force One"), TcLoc.T("ride shooting minigame"));
         if (C.ShowDebugUi)
         {
             ImGuiEx.EzTabBar("###AirForce",
-                ("Main", DrawAirForceMain, null, false),
-                ("Debug", AirForceAutomation.DrawDebug, null, false));
+                (TcLoc.L("Main"), DrawAirForceMain, null, false),
+                (TcLoc.L("Debug"), AirForceAutomation.DrawDebug, null, false));
         }
         else
         {
@@ -125,7 +125,7 @@ public unsafe partial class PluginUI
     private static void DrawAirForceMain()
     {
         var enabled = C.IsModuleEnabled(ModuleNames.AirForceOne);
-        if (ImGui.Checkbox("Enable##AirForce", ref enabled))
+        if (ImGui.Checkbox(TcLoc.L("Enable##AirForce"), ref enabled))
         {
             C.SetModuleEnabled(ModuleNames.AirForceOne, enabled);
             if (!enabled)
@@ -136,14 +136,14 @@ public unsafe partial class PluginUI
             C.Save();
         }
 
-        ImGui.TextWrapped("Runs automatically when enabled. Plays the Air Force One ride-shooting minigame for you.");
+        ImGui.TextWrapped(TcLoc.T("Runs automatically when enabled. Plays the Air Force One ride-shooting minigame for you."));
     }
 
     private static void DrawMiniCactpotPanel()
     {
-        DrawPanelHeader("Mini-Cactpot", "daily 3\u00d73 scratcher");
+        DrawPanelHeader(TcLoc.T("Mini-Cactpot"), TcLoc.T("daily 3\u00d73 scratcher"));
         var enabled = C.IsModuleEnabled(ModuleNames.MiniCactpot);
-        if (ImGui.Checkbox("Enable##Mini", ref enabled))
+        if (ImGui.Checkbox(TcLoc.L("Enable##Mini"), ref enabled))
         {
             C.SetModuleEnabled(ModuleNames.MiniCactpot, enabled);
             C.Save();
@@ -160,14 +160,14 @@ public unsafe partial class PluginUI
             }
         }
 
-        ImGui.TextWrapped("Plays Mini Cactpot automatically when you open the daily scratcher at the Gold Saucer.");
+        ImGui.TextWrapped(TcLoc.T("Plays Mini Cactpot automatically when you open the daily scratcher at the Gold Saucer."));
     }
 
     private static void DrawJumboCactpotPanel()
     {
-        DrawPanelHeader("Jumbo Cactpot", "weekly 4-digit raffle");
+        DrawPanelHeader(TcLoc.T("Jumbo Cactpot"), TcLoc.T("weekly 4-digit raffle"));
         var enabled = C.IsModuleEnabled(ModuleNames.JumboCactpot);
-        if (ImGui.Checkbox("Enable##Jumbo", ref enabled))
+        if (ImGui.Checkbox(TcLoc.L("Enable##Jumbo"), ref enabled))
         {
             C.SetModuleEnabled(ModuleNames.JumboCactpot, enabled);
             C.Save();
@@ -185,21 +185,21 @@ public unsafe partial class PluginUI
         }
 
         ImGui.TextWrapped(
-            "Collect prizes at the Cactpot cashier yourself. Saucy then paths you to the Jumbo " +
-            "broker and handles ticket purchase dialogue and confirms.");
+            TcLoc.T("Collect prizes at the Cactpot cashier yourself. Saucy then paths you to the Jumbo " +
+            "broker and handles ticket purchase dialogue and confirms."));
 
         ImGui.Spacing();
-        ImGui.TextUnformatted("Number selection");
+        ImGui.TextUnformatted(TcLoc.T("Number selection"));
         var numberMode = C.JumboCactpot.NumberMode;
         var save = false;
-        if (ImGui.RadioButton("Random##JumboNumbers", numberMode == JumboCactpotNumberMode.Random))
+        if (ImGui.RadioButton(TcLoc.L("Random##JumboNumbers"), numberMode == JumboCactpotNumberMode.Random))
         {
             numberMode = JumboCactpotNumberMode.Random;
             save = true;
         }
 
         ImGui.SameLine();
-        if (ImGui.RadioButton("Specific numbers##JumboNumbers", numberMode == JumboCactpotNumberMode.Specific))
+        if (ImGui.RadioButton(TcLoc.L("Specific numbers##JumboNumbers"), numberMode == JumboCactpotNumberMode.Specific))
         {
             numberMode = JumboCactpotNumberMode.Specific;
             save = true;
@@ -242,7 +242,7 @@ public unsafe partial class PluginUI
 
         if (specificEnabled)
         {
-            ImGui.TextDisabled("Leave a ticket blank to randomize that purchase.");
+            ImGui.TextDisabled(TcLoc.T("Leave a ticket blank to randomize that purchase."));
         }
     }
 
@@ -271,7 +271,7 @@ public unsafe partial class PluginUI
 
     private static void DrawJumboCactpotDebugPanel()
     {
-        ImGuiLayout.DrawCollapsingSection("Jumbo Cactpot input", ImGuiTreeNodeFlags.DefaultOpen, () =>
+        ImGuiLayout.DrawCollapsingSection(TcLoc.L("Jumbo Cactpot input"), ImGuiTreeNodeFlags.DefaultOpen, () =>
         {
             if (!TryGetAddonByName<FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase>(
                     "LotteryWeeklyInput",
@@ -279,7 +279,7 @@ public unsafe partial class PluginUI
                 !IsAddonReady(addon) ||
                 !addon->IsVisible)
             {
-                ImGui.TextDisabled("Open the Jumbo ticket purchase window to inspect addon nodes.");
+                ImGui.TextDisabled(TcLoc.T("Open the Jumbo ticket purchase window to inspect addon nodes."));
                 return;
             }
 

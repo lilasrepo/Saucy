@@ -9,7 +9,7 @@ internal static class AutoRetainerIntegrationUi
     public static void Draw()
     {
         var pause = C.PauseForAutoRetainer;
-        if (ImGui.Checkbox("Pause when retainers are ready (bell nearby)", ref pause))
+        if (ImGui.Checkbox(TcLoc.L("Pause when retainers are ready (bell nearby)"), ref pause))
         {
             C.PauseForAutoRetainer = pause;
             C.Save();
@@ -17,9 +17,9 @@ internal static class AutoRetainerIntegrationUi
 
         ImGui.SameLine();
         ImGuiComponents.HelpMarker(
-            "Cuff-a-Cur and Out on a Limb only. When a placed summoning bell is in range " +
+            TcLoc.T("Cuff-a-Cur and Out on a Limb only. When a placed summoning bell is in range " +
             "and AutoRetainer reports retainers ready, Saucy finishes the current game, opens the bell, runs " +
-            "waits for Autoretainer to finish, then resumes.");
+            "waits for Autoretainer to finish, then resumes."));
 
         if (!C.PauseForAutoRetainer)
         {
@@ -30,15 +30,15 @@ internal static class AutoRetainerIntegrationUi
 
         if (AutoRetainerPause.IsHandling)
         {
-            ImGui.TextDisabled("Waiting for AutoRetainer…");
+            ImGui.TextDisabled(TcLoc.T("Waiting for AutoRetainer…"));
         }
         else if (AutoRetainerPause.IsBlocking)
         {
-            ImGui.TextDisabled("Retainers ready — finishing current game…");
+            ImGui.TextDisabled(TcLoc.T("Retainers ready — finishing current game…"));
         }
         else if (!AutoRetainerPause.HasBellInRange())
         {
-            ImGui.TextDisabled("No placed summoning bell in range.");
+            ImGui.TextDisabled(TcLoc.T("No placed summoning bell in range."));
         }
 
         ImGui.Dummy(new(0, 4));

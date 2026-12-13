@@ -16,9 +16,9 @@ internal static class TriadCollectionPremadeDeckUi
         ImGui.Separator();
         ImGui.Spacing();
 
-        ImGui.Text("Optimized deck");
+        ImGui.Text(TcLoc.T("Optimized deck"));
         ImGuiComponents.HelpMarker(
-            "Builds a deck from your owned cards and saves it to profile slot 5. Run this before travel so it is ready at match prep.");
+            TcLoc.T("Builds a deck from your owned cards and saves it to profile slot 5. Run this before travel so it is ready at match prep."));
 
         var status = TriadRun.DescribePremadeDeckOptimizerStatus(npc);
         if (!string.IsNullOrEmpty(status))
@@ -31,7 +31,7 @@ internal static class TriadCollectionPremadeDeckUi
         var isRunning = TriadRun.IsPremadeOptimizerForNpc(npc);
 
         using var buildDisabled = ImRaii.Disabled(!canRun || isRunning);
-        if (ImGui.Button("Build deck", new(-1, 0)))
+        if (ImGui.Button(TcLoc.L("Build deck"), new(-1, 0)))
         {
             TriadRun.RequestPremadeDeckOptimizer(npc);
         }
@@ -44,14 +44,14 @@ internal static class TriadCollectionPremadeDeckUi
         if (hasReady)
         {
             using var rebuildDisabled = ImRaii.Disabled(isRunning);
-            if (ImGui.Button("Rebuild deck", new(-1, 0)))
+            if (ImGui.Button(TcLoc.L("Rebuild deck"), new(-1, 0)))
             {
                 TriadRun.RequestPremadeDeckOptimizer(npc, true);
             }
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip("Runs a fresh build and overwrites the deck in profile slot 5.");
+                ImGui.SetTooltip(TcLoc.T("Runs a fresh build and overwrites the deck in profile slot 5."));
             }
         }
     }

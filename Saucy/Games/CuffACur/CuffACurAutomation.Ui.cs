@@ -7,7 +7,7 @@ public partial class CuffACurAutomation
     public static void DrawSettings()
     {
         var enabled = IsEnabled;
-        if (ImGui.Checkbox("Enable", ref enabled))
+        if (ImGui.Checkbox(TcLoc.L("Enable"), ref enabled))
         {
             if (enabled && !IsAnyCuffMachineInRange())
             {
@@ -28,7 +28,7 @@ public partial class CuffACurAutomation
 
         ImGui.SameLine();
         ImGuiComponents.HelpMarker(
-            "Use \"Fixed match count\" below to stop after a set number of games.");
+            TcLoc.T("Use \"Fixed match count\" below to stop after a set number of games."));
 
         ImGui.Dummy(new(0, 4));
 

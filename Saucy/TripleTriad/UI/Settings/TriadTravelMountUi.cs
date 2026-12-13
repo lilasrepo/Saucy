@@ -10,7 +10,7 @@ internal static class TriadTravelMountUi
 {
     public static void Draw()
     {
-        ImGui.TextWrapped("Mount used before vnavmesh pathing to Triple Triad NPCs.");
+        ImGui.TextWrapped(TcLoc.T("Mount used before vnavmesh pathing to Triple Triad NPCs."));
         ImGui.Dummy(new(0, 4));
 
         var selectedMountId = C.TriadCollection.TravelMountId;
@@ -18,7 +18,7 @@ internal static class TriadTravelMountUi
         using var mountCombo = ImRaii.Combo("##TriadTravelMount", GetPreviewLabel(selectedMountId));
         if (mountCombo)
         {
-            if (ImGui.Selectable("Mount roulette", selectedMountId == 0))
+            if (ImGui.Selectable(TcLoc.L("Mount roulette"), selectedMountId == 0))
             {
                 C.TriadCollection.TravelMountId = 0;
                 C.Save();
@@ -36,7 +36,7 @@ internal static class TriadTravelMountUi
 
         ImGui.SameLine();
         ImGuiComponents.HelpMarker(
-            "Default uses the game's Mount Roulette general action. Pick a mount to always summon that one before map navigation.");
+            TcLoc.T("Default uses the game's Mount Roulette general action. Pick a mount to always summon that one before map navigation."));
     }
 
     private static string GetPreviewLabel(uint mountId)
