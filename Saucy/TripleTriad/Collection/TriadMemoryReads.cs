@@ -7,6 +7,7 @@ namespace Saucy.TripleTriad;
 public static class TriadMemoryReads
 {
     private const uint QuestRowIdOffset = 65536;
+    private static unsafe delegate* unmanaged<UIState*, uint, byte> isTripleTriadNpcBeaten;
     public static bool IsAvailable
         => Svc.ClientState.IsLoggedIn && Svc.ClientState.LocalPlayer != null;
 
@@ -49,10 +50,10 @@ public static class TriadMemoryReads
                 return false;
             }
 
-            // porting-note(api12/B1): UIState.IsTripleTriadNpcBeaten is a 7.5 MemberFunction (sig absent on API12).
-            // Stub to false → "hide beaten NPCs" filter treats all NPCs as not-yet-beaten. TODO(api12): wire the 7.1 sig.
-            _ = triadSheetRowId;
-            return false;
+            // porting-note(api13): CS 6966 doesn't declare UIState.IsTripleTriadNpcBeaten; same function, upstream's signature.
+            if (isTripleTriadNpcBeaten == null)
+                isTripleTriadNpcBeaten = (delegate* unmanaged<UIState*, uint, byte>)Svc.SigScanner.ScanText("40 53 48 83 EC 20 8D 82 FE FF DC FF");
+            return isTripleTriadNpcBeaten(uiState, (uint)triadSheetRowId) != 0;
         }
         catch (Exception ex)
         {

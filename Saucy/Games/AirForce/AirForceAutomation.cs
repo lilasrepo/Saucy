@@ -26,6 +26,10 @@ public static unsafe class AirForceAutomation
 
     public static void ConsumeRewardTracking() => rewardWindowUntilUtc = null;
 
+    // porting-note(api13): the pinned ECommons has no IEventObj.AnimationId (upstream: AnimationId == 1). It is
+    // EventObject.SharedTimelineState, two bytes the TC client 2026.11.05 keeps at 0x1B2.
+    private static bool IsActiveTarget(IEventObj obj) => *(ushort*)(obj.Address + 0x1B2) == 1;
+
     public static void OnUpdate()
     {
         if (!C.IsModuleEnabled(ModuleNames.AirForceOne))
@@ -52,7 +56,7 @@ public static unsafe class AirForceAutomation
                 2015179,
                 2015178,
                 2015183
-            )).Where(x => true /* TODO(api12): IEventObj.AnimationId is API15-only; can't filter to active-animation targets on 7.1 */).OrderBy(Player.DistanceTo))
+            )).Where(IsActiveTarget).OrderBy(Player.DistanceTo))
             {
                 if (x.DataId.EqualsAny<uint>(
                     2015183,
@@ -106,7 +110,7 @@ public static unsafe class AirForceAutomation
 
         var targets = Svc.Objects.OfType<IEventObj>().Where(x => x.DataId.EqualsAny<uint>(
             2009678, 2009676, 2009677, 2009679, 2015180, 2015179, 2015178, 2015183
-        )).Where(x => true /* TODO(api12): IEventObj.AnimationId is API15-only; can't filter to active-animation targets on 7.1 */).OrderBy(Player.DistanceTo).Take(3).ToArray();
+        )).Where(IsActiveTarget).OrderBy(Player.DistanceTo).Take(3).ToArray();
         ImGuiEx.Text($"Shootable targets (anim=1): {targets.Length}");
         foreach (var t in targets)
         {

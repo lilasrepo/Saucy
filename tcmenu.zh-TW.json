@@ -1,0 +1,16 @@
+{
+  "project": "Saucy",
+  "hook": {
+    "file": "Saucy/Core/Plugin/Saucy.cs",
+    "after": "public Saucy(IDalamudPluginInterface pluginInterface)\n    {",
+    "expr": "pluginInterface"
+  },
+  "Punchline": {
+    "en": "When working for MGP is too much effort.",
+    "zh": "當你懶得自己賺金碟幣的時候。"
+  },
+  "Description": {
+    "en": "Automates certain Gold Saucer mini-games.",
+    "zh": "自動進行部分金碟遊樂園小遊戲。"
+  }
+}

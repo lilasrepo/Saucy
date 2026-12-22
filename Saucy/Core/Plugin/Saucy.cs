@@ -38,7 +38,7 @@ public sealed partial class Saucy : IDalamudPlugin
 
     public LimbManager LimbManager = null!;
     public Saucy(IDalamudPluginInterface pluginInterface)
-    {
+    { TcMenu.Init(pluginInterface);
         ECommonsMain.Init(pluginInterface, this, Module.All);
         PunishLibMain.Init(pluginInterface, "Saucy", new AboutPlugin());
         EzConfig.Migrate<Configuration>();
