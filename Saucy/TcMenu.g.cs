@@ -9,7 +9,7 @@ internal static class TcMenu
     // property, English fallback, zh-TW
     private static readonly string[][] Texts =
     {
-        new[] { "Punchline", "When working for MGP is too much effort.", "當你懶得自己賺金碟幣的時候。" },
+        new[] { "Punchline", "When working for MGP is too much effort.", "自動玩金碟遊樂園的小遊戲。" },
         new[] { "Description", "Automates certain Gold Saucer mini-games.", "自動進行部分金碟遊樂園小遊戲。" },
     };
 
