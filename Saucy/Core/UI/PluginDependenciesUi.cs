@@ -228,6 +228,9 @@ internal static class PluginDependenciesUi
         string[] AlternateRepositoryUrls,
         Func<bool> IsInstalled)
     {
+        public string PrimaryRepositoryUrl { get; } = LilasRepo.Redirect(InternalName, PrimaryRepositoryUrl);
+        public string[] AlternateRepositoryUrls { get; } = LilasRepo.Has(InternalName) ? [] : AlternateRepositoryUrls;
+
         public string[] RepositoryUrls
             => AlternateRepositoryUrls.Length == 0
                 ? [PrimaryRepositoryUrl]
