@@ -1,10 +1,9 @@
 using Dalamud.Game.ClientState.Conditions;
-using FFXIVClientStructs.FFXIV.Client.UI.Agent;
-using Saucy.AirForce;
 using Saucy.Cactpot;
 using Saucy.Framework;
-using Saucy.JumboCactpot;
+using Saucy.KeyboundBrawler;
 using Saucy.OtherGames;
+using System;
 
 namespace Saucy;
 
@@ -12,12 +11,22 @@ internal static class GoldSaucerGameActivity
 {
     public static bool IsAnyGamePlaying()
     {
-        if (IsCuffSessionActive() ||
-            IsLimbSessionActive() ||
+        if (Array.Exists(GoldSaucerArcadeMachineHelper.All, IsArcadeMachineSessionActive) ||
             IsTriadSessionActive() ||
             IsMiniCactpotSessionActive() ||
             IsJumboCactpotSessionActive() ||
             IsAirForceSessionActive() ||
+            IsBrawlerSessionActive() ||
+            ChocoboRacing.ChocoboRacingSession.IsActive ||
+            ChocoboBreeding.StableErrand.IsRunning ||
+            Mahjong.MahjongSession.IsActive ||
+            GoldSaucerGateRunner.IsAtGate ||
+            TriadBattlehallCup.IsTalking ||
+            TriadCardTour.IsAtHallDoor ||
+            TriadCupPrize.IsRunning ||
+            TriadSpareCards.IsRunning ||
+            Verminion.VerminionRun.IsInMatch ||
+            Verminion.VerminionRun.IsStartingStage ||
             IsGateAutoMovementActive())
         {
             return true;
@@ -31,12 +40,6 @@ internal static class GoldSaucerGameActivity
         (ArcadeMachineSession.IsInteractPending(machine) ||
          Svc.Condition[ConditionFlag.OccupiedInQuestEvent] ||
          GoldSaucerRewardHelper.IsVisible());
-
-    private static bool IsCuffSessionActive() =>
-        IsArcadeMachineSessionActive(GoldSaucerArcadeMachine.Cuff);
-
-    private static bool IsLimbSessionActive() =>
-        IsArcadeMachineSessionActive(GoldSaucerArcadeMachine.Limb);
 
     private static bool IsTriadSessionActive() =>
         TriadRunSession.ModuleEnabled &&
@@ -53,7 +56,12 @@ internal static class GoldSaucerGameActivity
 
     private static bool IsAirForceSessionActive() =>
         C.IsModuleEnabled(ModuleNames.AirForceOne) &&
-        (Svc.Condition[ConditionFlag.BoundByDuty95] || AirForceAutomation.ShouldTrackReward);
+        Svc.Condition[ConditionFlag.BoundByDuty95];
+
+    internal static bool IsBrawlerSessionActive() =>
+        C.IsModuleEnabled(ModuleNames.KeyboundBrawler) &&
+        (KeyboundBrawlerAutomation.IsInActiveMinigame ||
+         KeyboundBrawlerAutomation.KeyboundBrawlerAutoQueue && KeyboundBrawlerAutomation.IsAutoQueueFlowActive);
 
     private static bool IsGateAutoMovementActive()
     {

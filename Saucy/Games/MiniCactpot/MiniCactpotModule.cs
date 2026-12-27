@@ -1,4 +1,3 @@
-using AtkValueType = FFXIVClientStructs.FFXIV.Component.GUI.ValueType; // porting-note(api12): AtkValueType renamed to ValueType in API12 FCS
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using ECommons.Automation.UIInput;
@@ -17,6 +16,7 @@ namespace Saucy.MiniCactpot;
 
 public unsafe class MiniCactpot : Module
 {
+    public override string InternalName => ModuleNames.MiniCactpot;
     private const uint ConfirmButtonNodeId = 67;
 
     private const string TalkThrottleKey = "Saucy.MiniCactpot.Talk";
@@ -26,6 +26,7 @@ public unsafe class MiniCactpot : Module
     private readonly CactpotSolver solver = new();
     private readonly TimedFlowWindow ticketFlow = new(TimeSpan.FromSeconds(30));
     private DateTime? lotteryBoardReadyUtc;
+    private bool wasTargetingBroker;
 
     public override string Name => "Mini Cactpot";
 
@@ -122,8 +123,13 @@ public unsafe class MiniCactpot : Module
         ticketFlow.Clear();
     }
 
-    private void SyncYesAlreadyPauseState() =>
-        CactpotSessionActivity.SyncMini(InSaucer, ShouldPauseYesAlready());
+    private void SyncYesAlreadyPauseState()
+    {
+        var targetingBroker = ObjectHelper.IsTargeting(CactpotNpcs.MiniScope);
+        var startsTalking = targetingBroker && !wasTargetingBroker;
+        wasTargetingBroker = targetingBroker;
+        CactpotSessionActivity.SyncMini(InSaucer, startsTalking || ShouldPauseYesAlready());
+    }
 
     private void TryAdvanceDialogue()
     {
@@ -365,43 +371,39 @@ public unsafe class MiniCactpot : Module
         return activeIndexes;
     }
 
-    private static bool TryClickTile(AddonLotteryDaily* addon, int tileIndex)
+    private static void TryClickTile(AddonLotteryDaily* addon, int tileIndex)
     {
         var tile = addon->GameBoard[tileIndex];
-        if (tile == null)
+        if (tile != null)
         {
-            return false;
+            AddonButton.TryClick(&addon->AtkUnitBase, (AtkComponentButton*)tile, false);
         }
-
-        return AddonButton.TryClick(&addon->AtkUnitBase, (AtkComponentButton*)tile, false);
     }
 
-    private static bool TryClickLane(AddonLotteryDaily* addon, int csLane)
+    private static void TryClickLane(AddonLotteryDaily* addon, int csLane)
     {
         var lane = addon->LaneSelector[csLane];
         if (lane->AtkComponentButton.AtkResNode == null)
         {
-            return false;
+            return;
         }
 
         try
         {
             lane->ClickRadioButton(&addon->AtkUnitBase);
             addon->AtkUnitBase.Update(0);
-            return true;
         }
         catch (Exception ex)
         {
             Svc.Log.Verbose(ex, $"[MiniCactpot] Lane {csLane} click failed");
-            return false;
         }
     }
 
-    private static bool TryClickConfirmButton(int expectedStage)
+    private static void TryClickConfirmButton(int expectedStage)
     {
         if (!TryGetLotteryAddon(out var addon))
         {
-            return true;
+            return;
         }
 
         var stage = GetStage(addon);
@@ -409,15 +411,15 @@ public unsafe class MiniCactpot : Module
         {
             if (stage != 5)
             {
-                return false;
+                return;
             }
         }
         else if (stage == 5)
         {
-            return true;
+            return;
         }
 
-        return AddonButton.TryClick(&addon->AtkUnitBase, ConfirmButtonNodeId);
+        AddonButton.TryClick(&addon->AtkUnitBase, ConfirmButtonNodeId);
     }
 
     private static int SolverLaneToCsLane(int lane) =>
@@ -431,6 +433,6 @@ public unsafe class MiniCactpot : Module
             5 => 3,
             6 => 0,
             7 => 4,
-            var _ => throw new ArgumentOutOfRangeException($"{nameof(lane)}", lane, "Must be between 0 and 8 (inclusive)")
+            var _ => throw new ArgumentOutOfRangeException(nameof(lane), lane, null)
         };
 }

@@ -1,4 +1,5 @@
 using Saucy.IPC;
+using Saucy.Resources.Triad;
 using System;
 using System.Collections.Generic;
 namespace Saucy.TripleTriad.UI;
@@ -37,7 +38,10 @@ public partial class TriadSession
         return [];
     }
 
-    private IEnumerable<TriadGameModifier> ResolvePreviewRulesForNpc(TriadNpc? npc) =>
+    public List<TriadGameModifier>? GetRulesSeenInMatch(TriadNpc npc) =>
+        _rememberedRegionalModsByNpcId.TryGetValue(npc.Id, out var seen) || TriadOptimizedDeckCacheStore.TryGetRegionalMods(npc.Id, out seen) ? seen : null;
+
+    private IReadOnlyCollection<TriadGameModifier> ResolvePreviewRulesForNpc(TriadNpc? npc) =>
         ResolveRegionModsForNpc(npc);
 
     private void RememberRegionalModsForNpc(TriadNpc npc, List<TriadGameModifier> regionMods)
@@ -83,8 +87,7 @@ public partial class TriadSession
         }
 
         var parseCtx = new GameUIParser();
-        var cachedNpc = parseCtx.ParseNpc(uiReaderPrep.cachedState.npc, false) ??
-                        parseCtx.ParseNpcNameStart(uiReaderPrep.cachedState.npc, false);
+        var cachedNpc = uiReaderPrep.cachedState.ToTriadNpc(parseCtx);
         if (cachedNpc == null || cachedNpc.Id != npc.Id)
         {
             return;
@@ -120,7 +123,7 @@ public partial class TriadSession
 
     public void TickWorldTargetDeckOptimizer()
     {
-        if (!ShouldBuildOptimizedDeck() ||
+        if (!ShouldBuildOptimizedNpcDeck ||
             TriadMapNavigation.IsNavigationActive)
         {
             lastWorldTargetOptimizerNpcId = -1;
@@ -131,6 +134,12 @@ public partial class TriadSession
             TriadUiState.IsPrepDeckSelectVisible() ||
             TriadUiState.IsMatchRegistrationVisible())
         {
+            return;
+        }
+
+        if (C.PauseOptimizedDeckBuildWhileQuestionable && Questionable.IsQuestingNow())
+        {
+            lastWorldTargetOptimizerNpcId = -1;
             return;
         }
 
@@ -146,8 +155,14 @@ public partial class TriadSession
             return;
         }
 
-        if (Vnavmesh.ShouldDeferHeavyWork())
+        if (MappingTheRealm.ShouldDeferHeavyWork())
         {
+            return;
+        }
+
+        if (ShouldSkipBackgroundOptimizedDeckBuild(npc))
+        {
+            lastWorldTargetOptimizerNpcId = npc.Id;
             return;
         }
 
@@ -257,14 +272,14 @@ public partial class TriadSession
         }
     }
 
-    public void EnsurePreviewEvalForNpc(TriadNpc? npc, IEnumerable<TriadGameModifier>? regionMods = null)
+    public void EnsurePreviewEvalForNpc(TriadNpc? npc, IReadOnlyCollection<TriadGameModifier>? regionMods = null)
     {
         if (npc is null || profileGS == null || profileGS.HasErrors || TriadUiState.IsBoardVisible())
         {
             return;
         }
 
-        if (TriadMapNavigation.IsNavigationActive || Vnavmesh.ShouldDeferHeavyWork())
+        if (TriadMapNavigation.IsNavigationActive || MappingTheRealm.ShouldDeferHeavyWork())
         {
             return;
         }
@@ -378,7 +393,7 @@ public partial class TriadSession
 
     private static void EnsureCardOwnershipCache()
     {
-        if (TriadMapNavigation.IsNavigationActive || Vnavmesh.ShouldDeferHeavyWork())
+        if (TriadMapNavigation.IsNavigationActive || MappingTheRealm.ShouldDeferHeavyWork())
         {
             return;
         }
@@ -406,17 +421,17 @@ public partial class TriadSession
         return true;
     }
 
-    private string? DescribeMissingSimmableDecks()
+    private string DescribeMissingSimmableDecks()
     {
         if (profileGS == null || profileGS.HasErrors)
         {
-            return "No usable decks";
+            return TriadStrings.NoUsableDecks;
         }
 
         var profileDecks = profileGS.GetPlayerDecks();
         if (profileDecks == null)
         {
-            return "No usable decks";
+            return TriadStrings.NoUsableDecks;
         }
 
         var hasNamedDeck = false;
@@ -447,11 +462,11 @@ public partial class TriadSession
 
         if (!hasNamedDeck)
         {
-            return "No usable decks";
+            return TriadStrings.NoUsableDecks;
         }
 
         return hasCompleteCardIds
-            ? "No decks with 5 cards"
-            : "Could not read profile decks";
+            ? TriadStrings.ProfileDecksArenTSimmable
+            : TriadStrings.NoCompleteProfileDecks;
     }
 }

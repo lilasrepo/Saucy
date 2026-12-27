@@ -1,18 +1,33 @@
+using Dalamud.Game.ClientState.Conditions;
+using ECommons.GameHelpers;
+using ECommons.Throttlers;
+using Saucy.Framework;
+using Saucy.IPC;
 namespace Saucy.TripleTriad;
 
 internal static class TriadAutomator
 {
+    private const string SanityThrottleKey = "Saucy.TriadAutomator.SanityCheck";
+
     public static void RunModule()
     {
         TriadCardFarmSession.TickDisplaySync();
 
-        TriadNpcSanityCheck.Tick();
+        TickNpcSanityCheck();
         if (!TriadRunSession.ModuleEnabled)
         {
             return;
         }
 
-        TriadCardFarmSession.TickVerificationCycle();
+        if (TriadRunSession.ShouldContinue())
+        {
+            TriadMatchRegistrationAutomation.TickMatching();
+        }
+
+        if (TriadRunSession.ShouldContinue() && TriadDraftAutomation.Tick())
+        {
+            return;
+        }
 
         if (TriadRun.preGameDecks.Count > 0 && C.UseSimmedDeck)
         {
@@ -66,21 +81,70 @@ internal static class TriadAutomator
             TriadRematchAutomation.ClearRematchPending();
             TriadRunSession.EnsureAutomationSessionForMatchPrep();
         }
+    }
 
-        if (!TriadRunSession.ShouldContinue())
+    private static void TickNpcSanityCheck()
+    {
+        if (ShouldSkipNpcSanityCheck())
         {
-            if (!TriadRunSession.ModuleEnabled)
-            {
-                return;
-            }
-
-            if (TriadRematchAutomation.PendingRegistrationDismiss && TriadUiState.IsMatchRegistrationVisible())
-            {
-                if (TriadMatchRegistrationAutomation.TryDismiss())
-                {
-                    TriadRematchAutomation.ClearPendingRegistrationDismiss();
-                }
-            }
+            return;
         }
+
+        if (!EzThrottler.Throttle(SanityThrottleKey, 1000))
+        {
+            return;
+        }
+
+        if (TriadNpcProximity.IsRelevantTriadNpcNearby())
+        {
+            return;
+        }
+
+        TriadRunSession.DisableModule(TriadNpcProximity.DescribeNoNpcNearby());
+    }
+
+    private static bool ShouldSkipNpcSanityCheck()
+    {
+        if (!TriadRunSession.ModuleEnabled || !TriadRunSession.ShouldContinue())
+        {
+            return true;
+        }
+
+        // Between the deck window and the board no window is open, and a player opponent has no NPC nearby.
+        if (TriadUiState.IsAutomationFlowActive() ||
+            Svc.Condition[ConditionFlag.PlayingMiniGame] ||
+            Svc.Condition[ConditionFlag.WaitingForTripleTriadMatch])
+        {
+            return true;
+        }
+
+        if (TriadRun.LastOpponentWasUnknown || TriadBattleHall.IsMatchedTerritory(Svc.ClientState.TerritoryType))
+        {
+            return true;
+        }
+
+        if (TalkHelper.IsVisible() || SelectStringHelper.IsNpcListMenuVisible())
+        {
+            return true;
+        }
+
+        if (TriadCardFarmSession.HasPendingDrops() &&
+            (TriadCardFarmSession.IsModeActive() || TriadCardFarmSession.SessionActive))
+        {
+            return true;
+        }
+
+        if (TriadRematchAutomation.RematchPending ||
+            TriadRematchAutomation.PendingRegistrationDismiss)
+        {
+            return true;
+        }
+
+        if (!Player.Available || Svc.Condition[ConditionFlag.BetweenAreas])
+        {
+            return true;
+        }
+
+        return MappingTheRealm.IsPathing() || TriadMapNavigation.IsNavigationActive;
     }
 }

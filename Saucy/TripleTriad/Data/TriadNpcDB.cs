@@ -1,4 +1,3 @@
-﻿#nullable disable
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -10,25 +9,25 @@ public class TriadNpc
 
     public bool hasLocMarkup;
     public int Id;
+    public HashSet<uint> BaseIDs = [];
     public string Name = string.Empty;
-    public Regex NamePartialRegex;
 
-    public Regex NameRegex;
+    // Name in the game client's language; stats are keyed by it so switching Saucy's language does not split them.
+    public string ClientName = string.Empty;
+
+    public readonly uint ENpcId;
+    public Regex? NamePartialRegex;
+
+    public Regex? NameRegex;
     public List<TriadGameModifier> Rules;
 
-    public TriadNpc(int id, List<TriadGameModifier> rules, int[] cardsAlways, int[] cardsPool)
+    public TriadNpc(int id, uint dataId, List<TriadGameModifier> rules, int[] cardsAlways, int[] cardsPool)
     {
         Id = id;
+        ENpcId = dataId;
+        BaseIDs.Add(dataId);
         Rules = rules;
         Deck = new(cardsAlways, cardsPool);
-        hasLocMarkup = false;
-    }
-
-    public TriadNpc(int id, List<TriadGameModifier> rules, List<TriadCard> rewards, TriadDeck deck)
-    {
-        Id = id;
-        Rules = rules;
-        Deck = deck;
         hasLocMarkup = false;
     }
 
@@ -51,6 +50,11 @@ public class TriadNpc
         string.IsNullOrWhiteSpace(name) ? string.Empty : name.Trim().ToLowerInvariant();
 
     public override string ToString() => Name;
+
+    public bool IsMatchingBaseID(uint baseId) => baseId != 0 && BaseIDs.Contains(baseId);
+
+    public bool IsMatchingObject(Dalamud.Game.ClientState.Objects.Types.IGameObject? obj) =>
+        obj != null && IsMatchingBaseID(obj.DataId);
 
     public bool IsMatchingName(string testName)
     {
@@ -95,7 +99,7 @@ public class TriadNpcDB
 
     private TriadNpc[] SnapshotNpcs() => npcs.Count == 0 ? [] : [.. npcs];
 
-    public TriadNpc Find(string Name)
+    public TriadNpc? Find(string Name)
     {
         foreach (var x in SnapshotNpcs())
         {
@@ -108,7 +112,7 @@ public class TriadNpcDB
         return null;
     }
 
-    public TriadNpc FindByNameStart(string Name)
+    public TriadNpc? FindByNameStart(string Name)
     {
         foreach (var x in SnapshotNpcs())
         {
@@ -121,7 +125,7 @@ public class TriadNpcDB
         return null;
     }
 
-    public TriadNpc FindByID(int id)
+    public TriadNpc? FindByID(int id)
     {
         foreach (var x in SnapshotNpcs())
         {
@@ -134,25 +138,19 @@ public class TriadNpcDB
         return null;
     }
 
-    public TriadNpc FindMatchingName(string testName)
+    public TriadNpc? FindByBaseID(uint baseId)
     {
-        if (string.IsNullOrWhiteSpace(testName))
+        foreach (var x in SnapshotNpcs())
         {
-            return null;
-        }
-
-        foreach (var npc in SnapshotNpcs())
-        {
-            if (npc != null && npc.IsMatchingName(testName))
+            if (x != null && x.IsMatchingBaseID(baseId))
             {
-                return npc;
+                return x;
             }
         }
-
         return null;
     }
 
-    public TriadNpc GetByIndex(int index)
+    public TriadNpc? GetByIndex(int index)
     {
         var snapshot = SnapshotNpcs();
         return index >= 0 && index < snapshot.Length ? snapshot[index] : null;

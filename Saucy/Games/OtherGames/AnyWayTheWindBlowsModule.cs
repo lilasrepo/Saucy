@@ -3,12 +3,14 @@ using Dalamud.Interface.Utility.Raii;
 using ECommons.GameHelpers;
 using ECommons.ImGuiMethods;
 using Saucy.Framework;
+using Saucy.Resources.Games;
+using System;
 using System.Numerics;
-using static Saucy.Framework.ImGuiScopes;
 namespace Saucy.OtherGames;
 
 public class AnyWayTheWindBlows : Module
 {
+    public override string InternalName => ModuleNames.AnyWayTheWindBlows;
     public override string Name => "Any Way the Wind Blows";
 
     public override void Enable()
@@ -21,30 +23,31 @@ public class AnyWayTheWindBlows : Module
     {
         Svc.Framework.Update -= OnUpdate;
         Svc.PluginInterface.UiBuilder.Draw -= Draw;
-        WindBlowsGateMovement.ReleaseIfOwned();
+        WindBlowsGateMovement.Stop();
     }
 
     private void OnUpdate(IFramework _)
     {
         if (!IsInGate(GateType.AnyWayTheWindBlows))
         {
-            WindBlowsGateMovement.ReleaseIfOwned();
+            WindBlowsGateMovement.Stop();
+            Stage.ForgetSpot();
             return;
         }
 
         if (Stage.SafeSpot.On)
         {
-            WindBlowsGateMovement.ReleaseIfOwned();
+            WindBlowsGateMovement.Stop();
             return;
         }
 
         if (!C.GoldSaucerGates.WindBlowsAutoMovement)
         {
-            WindBlowsGateMovement.ReleaseIfOwned();
+            WindBlowsGateMovement.Stop();
             return;
         }
 
-        WindBlowsGateMovement.TryMoveTo(Stage.SafeSpot.Position);
+        WindBlowsGateMovement.MoveTo(Stage.SafeSpot.Position);
     }
 
     public void Draw()
@@ -58,7 +61,7 @@ public class AnyWayTheWindBlows : Module
         {
             ImGuiHelpers.SetNextWindowPosRelativeMainViewport(new(pos.X - 15, pos.Y - 15));
             ImGui.SetNextWindowSize(new Vector2(90, 50) * ImGuiHelpers.GlobalScale);
-            using var pointerWindow = Window(
+            using var pointerWindow = ImGuiLayout.Window(
                 "Pointer",
                 ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoTitleBar |
                 ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoInputs);
@@ -74,19 +77,19 @@ public class AnyWayTheWindBlows : Module
 
                     if (Player.Position.X - Stage.SafeSpot.Position.X > 0.015)
                     {
-                        ImGui.Text(TcLoc.T("move left"));
+                        ImGui.Text(GamesStrings.MoveLeft);
                     }
                     else if (Stage.SafeSpot.Position.X - Player.Position.X > 0.015)
                     {
-                        ImGui.Text(TcLoc.T("move right"));
+                        ImGui.Text(GamesStrings.MoveRight);
                     }
                     else if (Player.Position.Z < Stage.SafeSpot.Position.Z)
                     {
-                        ImGui.Text(TcLoc.T("move down"));
+                        ImGui.Text(GamesStrings.MoveDown);
                     }
                     else if (Player.Position.Z > Stage.SafeSpot.Position.Z)
                     {
-                        ImGui.Text(TcLoc.T("move up"));
+                        ImGui.Text(GamesStrings.MoveUp);
                     }
                 }
             }
@@ -95,19 +98,27 @@ public class AnyWayTheWindBlows : Module
 
     public class Stage
     {
-        public static SafeSpotWrapper SafeSpot => new(66.96f, -4.48f, -24.69f);
+        private const float SpotRadius = 0.5f;
+        private static readonly Vector3 Center = new(66.96f, -4.48f, -24.69f);
 
-        /// Event Square GATE circle (shared with Slice is Right). Safe spot sits on the southern wing.
-        public static Vector3 PlatformCenter => new(67.0f, -4.48f, -24.55f);
+        public static SafeSpotWrapper SafeSpot
+        {
+            get => field ??= new(PickSpot());
+            private set;
+        }
 
-        public const float PlatformRadius = 3.5f;
+        public static void ForgetSpot() => SafeSpot = null!;
 
-        public const float PlatformFloorY = -4.48f;
+        private static Vector3 PickSpot()
+        {
+            var distance = SpotRadius * MathF.Sqrt(Random.Shared.NextSingle());
+            var (sin, cos) = MathF.SinCos(MathF.Tau * Random.Shared.NextSingle());
+            return Center + new Vector3(distance * cos, 0f, distance * sin);
+        }
 
         public class SafeSpotWrapper
         {
             public SafeSpotWrapper(Vector3 position) => Position = position;
-            public SafeSpotWrapper(float x, float y, float z) => Position = new(x, y, z);
             public Vector3 Position { get; }
             public bool On => Player.DistanceTo(Position) < 0.00025;
             public bool Near => Player.DistanceTo(Position) < 0.05;

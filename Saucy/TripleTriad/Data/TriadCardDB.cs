@@ -8,7 +8,6 @@ public class TriadCardDB
 
     public List<TriadCard?> cards = [];
     public TriadCard hiddenCard;
-    public Dictionary<int, List<TriadCard>> sameNumberMap = [];
 
     public TriadCardDB() =>
         hiddenCard = new(0, ETriadCardRarity.Common, ETriadCardType.None, 0, 0, 0, 0, 0, 0)
@@ -17,8 +16,6 @@ public class TriadCardDB
         };
 
     public static TriadCardDB Get() => instance;
-
-    public TriadCard? Find(string Name) => cards.Find(x => (x != null) && x.Name.Equals(Name, StringComparison.OrdinalIgnoreCase));
 
     public TriadCard? Find(int numUp, int numLeft, int numDown, int numRight) =>
         cards.Find(x =>
@@ -53,9 +50,6 @@ public class TriadCardDB
 
         return cards.Find(x => (x != null) && x.Id == cardId);
     }
-
-    public TriadCard? FindBySortOrder(int sortOrder) =>
-        cards.Find(x => x != null && x.SortOrder == sortOrder);
 
     public TriadCard? FindByTexture(string texPath)
     {
@@ -124,29 +118,8 @@ public class TriadCardDB
         return int.TryParse(idStr, out cardId);
     }
 
-    public int TryGetCardIdFromIconId(int iconId)
-    {
-        if (iconId <= 0)
-        {
-            return -1;
-        }
-
-        const int iconBase = 88000;
-        if (iconId >= iconBase)
-        {
-            var cardId = iconId - iconBase;
-            if (FindById(cardId) != null)
-            {
-                return cardId;
-            }
-        }
-
-        return -1;
-    }
-
     public void ProcessSameSideLists()
     {
-        sameNumberMap.Clear();
         var sameNumberId = 0;
         for (var Idx1 = 0; Idx1 < cards.Count; Idx1++)
         {
@@ -168,14 +141,7 @@ public class TriadCardDB
                         bHasSameNumberCards = bHasSameNumberCards || bHasSameNumbers;
                         if (bHasSameNumbers)
                         {
-                            if (!sameNumberMap.ContainsKey(sameNumberId))
-                            {
-                                sameNumberMap.Add(sameNumberId, []);
-                                sameNumberMap[sameNumberId].Add(card1);
-                                card1.SameNumberId = sameNumberId;
-                            }
-
-                            sameNumberMap[sameNumberId].Add(card2);
+                            card1.SameNumberId = sameNumberId;
                             card2.SameNumberId = sameNumberId;
                         }
                     }
@@ -188,4 +154,25 @@ public class TriadCardDB
             }
         }
     }
+}
+
+public class PlayerSettingsDB
+{
+    private static readonly PlayerSettingsDB instance = new();
+    public List<TriadCard> ownedCards = [];
+    public TriadCard[] starterCards;
+
+    public PlayerSettingsDB()
+    {
+        var cardDB = TriadCardDB.Get();
+        starterCards = new TriadCard[5];
+
+        starterCards[0] = cardDB.FindById(1)!;
+        starterCards[1] = cardDB.FindById(3)!;
+        starterCards[2] = cardDB.FindById(6)!;
+        starterCards[3] = cardDB.FindById(7)!;
+        starterCards[4] = cardDB.FindById(10)!;
+    }
+
+    public static PlayerSettingsDB Get() => instance;
 }

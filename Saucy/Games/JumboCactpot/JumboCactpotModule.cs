@@ -2,7 +2,6 @@ using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.ClientState.Conditions;
 using ECommons.Throttlers;
-using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Saucy.Cactpot;
@@ -15,6 +14,7 @@ namespace Saucy.JumboCactpot;
 
 public unsafe class JumboCactpot : Module
 {
+    public override string InternalName => ModuleNames.JumboCactpot;
     private const string InputAddonName = "LotteryWeeklyInput";
     private const string RewardAddonName = "LotteryWeeklyRewardList";
     private const string TalkThrottleKey = "Saucy.JumboCactpot.Talk";
@@ -26,11 +26,7 @@ public unsafe class JumboCactpot : Module
 
     private const int BrokerPurchaseEntryIndex = 0;
 
-    private const uint InputRandomizeNodeId = 32;
-    private const uint InputConfirmNodeId = 31;
     private const int InputWarmupMs = 350;
-    private const int InputBetweenClicksMs = 200;
-    private const int InputVerifyDelayMs = 400;
     private const int InputNextTicketResetMs = 1500;
     private const int CashierHandoffDismissMs = 600;
     private const int CashierNextRewardGraceMs = 3000;
@@ -38,18 +34,14 @@ public unsafe class JumboCactpot : Module
     private readonly TimedFlowWindow ticketFlow = new(TimeSpan.FromSeconds(30));
     private bool brokerPathArmed;
     private bool cashierDialogueSeen;
+    private bool startedCashierTalk;
     private DateTime? cashierHandoffDismissedUtc;
     private DateTime? lastCashierRewardClosedUtc;
     private bool cashierRewardOpen;
     private DateTime? inputAddonSeenUtc;
-    private bool inputConfirmed;
-    private bool inputPrepared;
-    private DateTime? inputPreparedUtc;
+    private DateTime? inputConfirmedUtc;
     private int ticketPurchaseIndex;
     private DateTime? rewardAddonSeenUtc;
-    private int keypadDigitIndex;
-    private int keypadEntryTarget = -1;
-    private DateTime? lastKeypadClickUtc;
     private bool wasBetweenAreas;
 
     public override string Name => "Jumbo Cactpot";
@@ -65,13 +57,7 @@ public unsafe class JumboCactpot : Module
             [CactpotNpcs.CashierBaseId],
             logLabel: CactpotNpcs.CashierScope);
 
-        Svc.AddonLifecycle.UnregisterListener(OnInputSetup);
-        Svc.AddonLifecycle.UnregisterListener(OnInputFinalize);
-        Svc.AddonLifecycle.UnregisterListener(OnRewardSetup);
-        Svc.AddonLifecycle.UnregisterListener(OnRewardFinalize);
-        Svc.AddonLifecycle.UnregisterListener(OnTalkUpdate);
-        Svc.Framework.Update -= OnFrameworkUpdate;
-        Svc.ClientState.TerritoryChanged -= OnTerritoryChanged;
+        UnsubscribeEvents();
 
         Svc.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, InputAddonName, OnInputSetup);
         Svc.AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, InputAddonName, OnInputFinalize);
@@ -85,12 +71,11 @@ public unsafe class JumboCactpot : Module
         ResetCashierHandoff();
         ticketFlow.Clear();
         ticketPurchaseIndex = 0;
-        ResetKeypadEntry();
-        LotteryWeeklyInputHelper.ClearDiscoveryCache();
         JumboCactpotBrokerPath.Reset();
+        JumboCactpotBrokerPath.CancelCashierTalk();
     }
 
-    public override void Disable()
+    private void UnsubscribeEvents()
     {
         Svc.AddonLifecycle.UnregisterListener(OnInputSetup);
         Svc.AddonLifecycle.UnregisterListener(OnInputFinalize);
@@ -99,18 +84,19 @@ public unsafe class JumboCactpot : Module
         Svc.AddonLifecycle.UnregisterListener(OnTalkUpdate);
         Svc.Framework.Update -= OnFrameworkUpdate;
         Svc.ClientState.TerritoryChanged -= OnTerritoryChanged;
+    }
+
+    public override void Disable()
+    {
+        UnsubscribeEvents();
         ObjectHelper.ClearTrackedObjects(CactpotNpcs.JumboBrokerScope);
         ObjectHelper.ClearTrackedObjects(CactpotNpcs.CashierScope);
         JumboCactpotBrokerPath.Reset();
         rewardAddonSeenUtc = null;
         inputAddonSeenUtc = null;
-        inputPreparedUtc = null;
-        inputPrepared = false;
-        inputConfirmed = false;
+        inputConfirmedUtc = null;
         ticketPurchaseIndex = 0;
         ticketFlow.Clear();
-        ResetKeypadEntry();
-        LotteryWeeklyInputHelper.ClearDiscoveryCache();
         ResetCashierHandoff();
         CactpotSessionActivity.ResetJumbo();
         wasBetweenAreas = false;
@@ -136,20 +122,14 @@ public unsafe class JumboCactpot : Module
     {
         ticketFlow.Mark();
         inputAddonSeenUtc = DateTime.UtcNow;
-        inputPreparedUtc = null;
-        inputPrepared = false;
-        inputConfirmed = false;
-        ResetKeypadEntry();
+        inputConfirmedUtc = null;
     }
 
     private void OnInputFinalize(AddonEvent type, AddonArgs args)
     {
         ticketFlow.Mark();
         inputAddonSeenUtc = null;
-        inputPreparedUtc = null;
-        inputPrepared = false;
-        inputConfirmed = false;
-        ResetKeypadEntry();
+        inputConfirmedUtc = null;
     }
 
     private void OnRewardSetup(AddonEvent type, AddonArgs args)
@@ -175,9 +155,6 @@ public unsafe class JumboCactpot : Module
 
     private void OnFrameworkUpdate(IFramework framework)
     {
-        // Teleports keep territory 144 (aetheryte) or hold BetweenAreas before the
-        // territory swap — !InSaucer alone never sees those. Cancel mid-ticket handoff
-        // on any zone transition so YesAlready is not re-locked on landing.
         var betweenAreas = Svc.Condition[ConditionFlag.BetweenAreas];
         if ((betweenAreas && !wasBetweenAreas) || !InSaucer)
         {
@@ -190,6 +167,7 @@ public unsafe class JumboCactpot : Module
 
         if (InSaucer && !betweenAreas)
         {
+            startedCashierTalk |= JumboCactpotBrokerPath.TryStartCashierTalk();
             TickCashierHandoff();
             JumboCactpotBrokerPath.Tick();
             RefreshTicketFlow();
@@ -214,7 +192,6 @@ public unsafe class JumboCactpot : Module
 
     private bool ShouldPauseYesAlready()
     {
-        // Never hold YesAlready across loads / teleports.
         if (!InSaucer || Svc.Condition[ConditionFlag.BetweenAreas])
         {
             return false;
@@ -225,14 +202,10 @@ public unsafe class JumboCactpot : Module
                IsWaitingForNextCashierReward() ||
                JumboCactpotBrokerPath.IsActive ||
                IsCashierHandoffPending() ||
-               (IsInCashierFlow() && (CactpotDialogueHelper.IsCashierUiVisible() || AgentHelper.IsActive(AgentId.LotteryWeekly))) ||
+               (IsInCashierFlow() && (CactpotDialogueHelper.HasNpcDialogueUi() || AgentHelper.IsActive(AgentId.LotteryWeekly))) ||
                (ObjectHelper.IsTargeting(CactpotNpcs.JumboBrokerScope) && HasTicketFlowUi());
     }
 
-    /// <summary>
-    /// True only during the brief post-cashier dismiss window before broker path arms.
-    /// <see cref="cashierDialogueSeen"/> alone must not keep YesAlready paused.
-    /// </summary>
     private bool IsCashierHandoffPending() =>
         cashierDialogueSeen &&
         cashierHandoffDismissedUtc != null &&
@@ -260,26 +233,20 @@ public unsafe class JumboCactpot : Module
         ResetCashierHandoff();
         ticketFlow.Clear();
         ticketPurchaseIndex = 0;
-        ResetKeypadEntry();
         rewardAddonSeenUtc = null;
         inputAddonSeenUtc = null;
-        inputPreparedUtc = null;
-        inputPrepared = false;
-        inputConfirmed = false;
+        inputConfirmedUtc = null;
         CactpotSessionActivity.ResetJumbo();
         Log("Jumbo session abandoned (zone/teleport).");
     }
 
     private void ClearSessionIfIdle()
     {
-        // Path may be Reset() by a teleport while brokerPathArmed is still true.
         if (brokerPathArmed && !JumboCactpotBrokerPath.IsActive)
         {
             brokerPathArmed = false;
         }
 
-        // Do not gate cleanup on ShouldPauseYesAlready — sticky handoff flags used to
-        // make that true forever and prevent ResetCashierHandoff from ever running.
         if (HasVisibleOrActiveJumboUi() || IsCashierHandoffPending())
         {
             return;
@@ -292,7 +259,8 @@ public unsafe class JumboCactpot : Module
             return;
         }
 
-        if (!IsTargetingCashier() &&
+        if (!cashierDialogueSeen &&
+            !IsTargetingCashier() &&
             !HasTicketFlowUi() &&
             !JumboCactpotBrokerPath.IsActive &&
             !brokerPathArmed)
@@ -310,7 +278,7 @@ public unsafe class JumboCactpot : Module
         CactpotDialogueHelper.IsJumboRewardListVisible() ||
         IsWaitingForNextCashierReward() ||
         JumboCactpotBrokerPath.IsActive ||
-        (IsInCashierFlow() && (CactpotDialogueHelper.IsCashierUiVisible() || AgentHelper.IsActive(AgentId.LotteryWeekly))) ||
+        (IsInCashierFlow() && (CactpotDialogueHelper.HasNpcDialogueUi() || AgentHelper.IsActive(AgentId.LotteryWeekly))) ||
         (ObjectHelper.IsTargeting(CactpotNpcs.JumboBrokerScope) && HasTicketFlowUi());
 
     private void TryAdvanceCashierTalk()
@@ -373,6 +341,7 @@ public unsafe class JumboCactpot : Module
     {
         cashierRewardOpen = false;
         cashierDialogueSeen = false;
+        startedCashierTalk = false;
         brokerPathArmed = false;
         cashierHandoffDismissedUtc = null;
         lastCashierRewardClosedUtc = null;
@@ -381,6 +350,7 @@ public unsafe class JumboCactpot : Module
     private void ResetCashierHandoffState()
     {
         cashierDialogueSeen = false;
+        startedCashierTalk = false;
         cashierHandoffDismissedUtc = null;
         lastCashierRewardClosedUtc = null;
     }
@@ -408,7 +378,15 @@ public unsafe class JumboCactpot : Module
             return;
         }
 
-        if (cashierRewardOpen || IsJumboAddonReady(RewardAddonName))
+        // The game can drop the target mid-talk, so only the occupied state tells when the cashier is done.
+        if (IsOccupied())
+        {
+            cashierDialogueSeen |= IsTargetingCashier() || IsJumboAddonReady(RewardAddonName);
+            cashierHandoffDismissedUtc = null;
+            return;
+        }
+
+        if (IsJumboAddonReady(RewardAddonName))
         {
             return;
         }
@@ -419,7 +397,7 @@ public unsafe class JumboCactpot : Module
             return;
         }
 
-        if (IsTargetingCashier() && CactpotDialogueHelper.IsCashierUiVisible())
+        if (IsTargetingCashier() && CactpotDialogueHelper.HasNpcDialogueUi())
         {
             cashierDialogueSeen = true;
             cashierHandoffDismissedUtc = null;
@@ -446,8 +424,13 @@ public unsafe class JumboCactpot : Module
 
         if (IsTargetingCashier())
         {
-            cashierHandoffDismissedUtc = null;
-            return;
+            if (!startedCashierTalk)
+            {
+                cashierHandoffDismissedUtc = null;
+                return;
+            }
+
+            Svc.Targets.Target = null;
         }
 
         cashierHandoffDismissedUtc ??= DateTime.UtcNow;
@@ -474,7 +457,6 @@ public unsafe class JumboCactpot : Module
 
         brokerPathArmed = true;
         ticketPurchaseIndex = 0;
-        ResetKeypadEntry();
         JumboCactpotBrokerPath.Request();
         Log("Cashier done; pathing to Jumbo broker once.");
     }
@@ -501,18 +483,16 @@ public unsafe class JumboCactpot : Module
             inputAddonSeenUtc = DateTime.UtcNow;
         }
 
-        if (inputConfirmed)
+        if (inputConfirmedUtc is { } confirmedUtc)
         {
-            if (!inputPreparedUtc.HasValue ||
-                (DateTime.UtcNow - inputPreparedUtc.Value).TotalMilliseconds <= InputNextTicketResetMs)
+            if ((DateTime.UtcNow - confirmedUtc).TotalMilliseconds <= InputNextTicketResetMs ||
+                SelectYesnoHelper.IsVisible())
             {
                 return;
             }
 
             inputAddonSeenUtc = DateTime.UtcNow;
-            inputPreparedUtc = null;
-            inputPrepared = false;
-            inputConfirmed = false;
+            inputConfirmedUtc = null;
         }
 
         if ((DateTime.UtcNow - inputAddonSeenUtc.Value).TotalMilliseconds < InputWarmupMs)
@@ -522,96 +502,11 @@ public unsafe class JumboCactpot : Module
 
         ticketFlow.Mark();
 
-        if (!inputPrepared)
-        {
-            if (keypadDigitIndex is > 0 and < 4 &&
-                lastKeypadClickUtc.HasValue &&
-                (DateTime.UtcNow - lastKeypadClickUtc.Value).TotalMilliseconds < InputBetweenClicksMs)
-            {
-                return;
-            }
-
-            if (TryPrepareTicketNumber(addon))
-            {
-                inputPrepared = true;
-                inputPreparedUtc = DateTime.UtcNow;
-            }
-
-            return;
-        }
-
-        if (inputPreparedUtc == null ||
-            (DateTime.UtcNow - inputPreparedUtc.Value).TotalMilliseconds < InputBetweenClicksMs)
-        {
-            return;
-        }
-
-        if (AddonButton.TryClick(addon, InputConfirmNodeId))
-        {
-            inputConfirmed = true;
-            ticketPurchaseIndex++;
-            Log($"Purchase clicked (node {InputConfirmNodeId}).");
-        }
-    }
-
-    private bool TryPrepareTicketNumber(AtkUnitBase* addon)
-    {
-        if (TryGetSpecificTicketNumber(out var specificNumber))
-        {
-            if (keypadEntryTarget != specificNumber)
-            {
-                keypadEntryTarget = specificNumber;
-                keypadDigitIndex = 0;
-            }
-
-            Span<char> formatted = stackalloc char[4];
-            JumboCactpotSettings.FormatTicketNumber(specificNumber, formatted);
-
-            if (keypadDigitIndex < 4)
-            {
-                if (!LotteryWeeklyInputHelper.TryClickKeypadDigit(addon, formatted[keypadDigitIndex] - '0'))
-                {
-                    Log($"Ticket {ticketPurchaseIndex + 1}: could not set {specificNumber:D4}; falling back to random.");
-                    ResetKeypadEntry();
-                    return TryClickRandom(addon);
-                }
-
-                keypadDigitIndex++;
-                lastKeypadClickUtc = DateTime.UtcNow;
-                return false;
-            }
-
-            if (lastKeypadClickUtc.HasValue &&
-                (DateTime.UtcNow - lastKeypadClickUtc.Value).TotalMilliseconds < InputVerifyDelayMs)
-            {
-                return false;
-            }
-
-            Log($"Ticket {ticketPurchaseIndex + 1}: set number {new string(formatted)}.");
-            ResetKeypadEntry();
-            return true;
-        }
-
-        ResetKeypadEntry();
-        return TryClickRandom(addon);
-    }
-
-    private bool TryClickRandom(AtkUnitBase* addon)
-    {
-        if (AddonButton.TryClick(addon, InputRandomizeNodeId))
-        {
-            Log($"Randomize clicked (node {InputRandomizeNodeId}).");
-            return true;
-        }
-
-        return false;
-    }
-
-    private void ResetKeypadEntry()
-    {
-        keypadDigitIndex = 0;
-        keypadEntryTarget = -1;
-        lastKeypadClickUtc = null;
+        var number = TryGetSpecificTicketNumber(out var specificNumber) ? specificNumber : Random.Shared.Next(10000);
+        addon->FireCallbackInt(number);
+        inputConfirmedUtc = DateTime.UtcNow;
+        ticketPurchaseIndex++;
+        Log($"Ticket {ticketPurchaseIndex}: buying number {number:D4}.");
     }
 
     private bool TryGetSpecificTicketNumber(out int number)
@@ -720,8 +615,6 @@ public unsafe class JumboCactpot : Module
         AgentHelper.IsActive(AgentId.LotteryWeekly) ||
         ticketFlow.IsActive ||
         (SelectYesnoHelper.IsVisible() && ObjectHelper.IsTargeting(CactpotNpcs.JumboBrokerScope));
-
-    private bool IsJumboInputVisible() => CactpotDialogueHelper.IsJumboInputVisible();
 
     private static bool IsJumboAddonReady(string addonName) =>
         TryGetAddonByName<AtkUnitBase>(addonName, out var addon) &&

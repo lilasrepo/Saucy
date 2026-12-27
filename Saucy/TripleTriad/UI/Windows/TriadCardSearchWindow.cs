@@ -2,12 +2,14 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using Saucy.Resources.Triad;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 namespace Saucy.TripleTriad;
 
-public unsafe class TriadCardSearchWindow : Window, IDisposable
+public unsafe class TriadCardSearchWindow : ThemedWindow, IDisposable
 {
     private const float WindowContentWidth = 270.0f;
     private readonly List<int> listCardDisplayNos = [];
@@ -41,7 +43,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
     private bool showNpcMatchesOnly;
 
-    public TriadCardSearchWindow(UIReaderTriadCardList uiReaderCardList, TriadNpcStatsWindow statsWindow) : base("Card Search")
+    public TriadCardSearchWindow(UIReaderTriadCardList uiReaderCardList, TriadNpcStatsWindow statsWindow) : base(TriadStrings.CardSearch + "###SaucyCardSearch")
     {
         this.uiReaderCardList = uiReaderCardList;
         this.statsWindow = statsWindow;
@@ -200,7 +202,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
     public void OnUIStateChanged(UIStateTriadCardList uiState)
     {
         RebuildCardList(uiState);
-        SyncSelectionFromGame(uiState);
+        SyncSelectionFromGame();
     }
 
     private void RebuildCardList(UIStateTriadCardList uiState)
@@ -285,7 +287,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
         }
     }
 
-    private void SyncSelectionFromGame(UIStateTriadCardList uiState)
+    private void SyncSelectionFromGame()
     {
         if (!IsGameDataReady || listCards.Count == 0)
         {
@@ -329,13 +331,14 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
     public override void PreDraw()
     {
+        base.PreDraw();
         if (!IsGameDataReady || !uiReaderCardList.IsVisible)
         {
             return;
         }
 
         deckEditMode = uiReaderCardList.cachedState.isDeckEditMode;
-        WindowName = deckEditMode ? "Deck Cards" : "Card Search";
+        WindowName = (deckEditMode ? TriadStrings.DeckCards : TriadStrings.CardSearch) + "###SaucyCardSearch";
         if (deckEditMode)
         {
             activeTab = 0;
@@ -346,11 +349,11 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
             uiReaderCardList.cachedState.screenPos.Y);
     }
 
-    public override void Draw()
+    protected override void DrawContent()
     {
         if (!IsGameDataReady)
         {
-            ImGui.TextDisabled(TcLoc.T("Loading card data…"));
+            ImGui.TextDisabled(TriadStrings.LoadingCardData);
             return;
         }
 
@@ -377,14 +380,14 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
             return;
         }
 
-        if (ImGui.Selectable(TcLoc.L("Cards"), activeTab == 0, ImGuiSelectableFlags.None, ImGui.CalcTextSize("Cards") + new Vector2(12, 0)))
+        if (ImGui.Selectable(TriadStrings.Cards, activeTab == 0, ImGuiSelectableFlags.None, ImGui.CalcTextSize(TriadStrings.Cards) + new Vector2(12, 0)))
         {
             activeTab = 0;
         }
 
         ImGui.SameLine();
 
-        if (ImGui.Selectable(TcLoc.L("NPC"), activeTab == 1, ImGuiSelectableFlags.None, ImGui.CalcTextSize("NPC") + new Vector2(12, 0)))
+        if (ImGui.Selectable(TriadStrings.NPC, activeTab == 1, ImGuiSelectableFlags.None, ImGui.CalcTextSize(TriadStrings.NPC) + new Vector2(12, 0)))
         {
             activeTab = 1;
         }
@@ -430,7 +433,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
             return CardUtils.FormatDeckEditListLabel(listCardDisplayNos[idx], cardOb);
         }
 
-        return $"[{CardUtils.GetOrderDesc(cardOb)}] {CardUtils.GetRarityDesc(cardOb)} {CardUtils.GetUIDesc(cardOb)}";
+        return $"{CardUtils.GetOrderDesc(cardOb)}  {CardUtils.GetRarityDesc(cardOb)}  {cardOb.Name}";
     }
 
     private void DrawCardsTab()
@@ -449,6 +452,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
         {
             if (cardsList)
             {
+                ImGui.SetScrollX(0);
                 for (var idx = 0; idx < listCards.Count; idx++)
                 {
                     (var cardOb, var cardInfo) = listCards[idx];
@@ -459,18 +463,13 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
                     }
 
                     var itemDesc = FormatCardListLabel(idx, cardOb);
-                    if (searchFilterCard.PassFilterBool(itemDesc))
+                    if (PassesTextFilter(searchFilterCard, itemDesc))
                     {
                         var isSelected = selectedCardIdx == idx;
-                        if (ImGui.Selectable(itemDesc, isSelected))
+                        if (DrawCardListRow(cardOb.Id, itemDesc, isSelected))
                         {
                             selectedCardIdx = idx;
                             OnCardSelectionChanged();
-                        }
-
-                        if (isSelected)
-                        {
-                            ImGui.SetItemDefaultFocus();
                         }
                     }
                 }
@@ -480,7 +479,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
         if (!deckEditMode)
         {
             ImGui.Spacing();
-            if (ImGui.Checkbox(TcLoc.L("NPC reward cards only"), ref showNpcMatchesOnly))
+            if (Widgets.Check(TriadStrings.NPCRewardCardsOnly, ref showNpcMatchesOnly))
             {
                 C.TriadCollection.CheckCardNpcMatchOnly = showNpcMatchesOnly;
                 C.Save();
@@ -488,7 +487,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
             if (showNotOwnedCheckbox)
             {
-                if (ImGui.Checkbox(TcLoc.L("Unowned only"), ref showNotOwnedOnly))
+                if (Widgets.Check(TriadStrings.UnownedOnly, ref showNotOwnedOnly))
                 {
                     if (showNotOwnedOnly)
                     {
@@ -501,7 +500,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
             }
             else if (filterMode is >= 0 and not 0)
             {
-                ImGui.TextColored(SaucyTheme.ColorOr(SaucyTheme.BodyText, ImGuiCol.TextDisabled), TcLoc.T("(Collection filtering is active)"));
+                ImGui.TextColored(SaucyTheme.BodyText, TriadStrings.CollectionFilteringIsActive);
             }
         }
     }
@@ -545,14 +544,14 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
         if (!IsGameDataReady)
         {
-            ImGui.TextColored(SaucyTheme.ColorOr(SaucyTheme.BodyText, ImGuiCol.TextDisabled), TcLoc.T("Loading NPC data…"));
+            ImGui.TextColored(SaucyTheme.BodyText, TriadStrings.LoadingNPCData);
             return;
         }
 
         if (listNpcs.Count == 0)
         {
-            ImGui.TextColored(SaucyTheme.ColorOr(SaucyTheme.BodyText, ImGuiCol.TextDisabled),
-                GameNpcDB.Get().mapNpcs.Count == 0 ? TcLoc.T("No NPC data loaded.") : TcLoc.T("No NPCs available."));
+            ImGui.TextColored(SaucyTheme.BodyText,
+                GameNpcDB.Get().mapNpcs.Count == 0 ? TriadStrings.NoNPCDataLoaded : TriadStrings.NoNPCsAvailable);
             return;
         }
 
@@ -578,7 +577,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
                         itemDesc = $"NPC #{npcOb.Id}";
                     }
 
-                    if (searchFilterNpc.PassFilterBool(itemDesc))
+                    if (PassesTextFilter(searchFilterNpc, itemDesc))
                     {
                         visibleCount++;
                         var isSelected = selectedNpcIdx == idx;
@@ -608,12 +607,12 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
         if (visibleCount == 0)
         {
-            ImGui.TextColored(SaucyTheme.ColorOr(SaucyTheme.BodyText, ImGuiCol.TextDisabled),
-                TcLoc.T("No NPCs match the current filters."));
+            ImGui.TextColored(SaucyTheme.BodyText,
+                TriadStrings.NoNPCsMatchTheCurrentFilters);
         }
 
         ImGui.Spacing();
-        if (ImGui.Checkbox(TcLoc.L("Hide beaten NPCs"), ref hideNpcBeatenOnce))
+        if (Widgets.Check(TriadStrings.HideBeatenNPCs, ref hideNpcBeatenOnce))
         {
             npcFilterDataStale = true;
             RefreshNpcProgress();
@@ -622,7 +621,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
             C.Save();
         }
 
-        if (ImGui.Checkbox(TcLoc.L("Hide completed NPCs"), ref hideNpcCompleted))
+        if (Widgets.Check(TriadStrings.HideCompletedNPCs, ref hideNpcCompleted))
         {
             npcFilterDataStale = true;
             RefreshNpcProgress();
@@ -648,7 +647,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
         if (npcInfo.Location != null)
         {
-            TriadNpcMapUi.DrawMapLocationRow(npcInfo.Location, "Show on map", npcData.Item1);
+            TriadNpcMapUi.DrawMapLocationRow(npcInfo.Location, TriadStrings.ShowOnMap, npcData.Item1);
         }
 
         TriadNpcQuestUi.DrawUnlockQuestIconRow(npcInfo);
@@ -658,20 +657,20 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
         var settingsDB = PlayerSettingsDB.Get();
         ImGuiLayout.DrawIconTextRow(FontAwesomeIcon.ChartLine, null, () => statsWindow.SetupAndOpen(npcData.Item1), () =>
         {
-            ImGui.Text(TcLoc.T("NPC stats") + (hasAvgRewards ? "," : ""));
+            ImGui.Text(hasAvgRewards ? TriadStrings.NPCStats2 : TriadStrings.NPCStats);
             if (hasAvgRewards)
             {
                 ImGui.SameLine();
-                ImGui.Text(TcLoc.T("MGP per match:"));
+                ImGui.Text(TriadStrings.MGPPerMatch);
                 ImGui.SameLine();
-                ImGui.Text(avgRewardPerMatch.ToString("0.#"));
+                ImGui.Text(avgRewardPerMatch.ToString("0.#", CultureInfo.CurrentCulture));
             }
         });
 
-        TriadCollectionPremadeDeckUi.DrawForNpc(npcData.Item1);
+        DrawPremadeDeckForNpc(npcData.Item1);
 
         ImGui.Spacing();
-        ImGui.Text(TcLoc.T($"Unowned rewards: {numNotOwnedRewards}"));
+        ImGui.Text(Loc.Format(TriadStrings.UnownedRewardsX, numNotOwnedRewards));
         if (listNpcReward.Count > 0)
         {
             using (var rewardList = ImRaii.ListBox("##cardReward", GetListBoxSize(4.5f)))
@@ -683,27 +682,22 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
                         (var cardOb, var cardListIdx) = listNpcReward[idx];
                         var isCardOwned = settingsDB.ownedCards.Contains(cardOb);
 
-                        var itemDesc = $"{CardUtils.GetOrderDesc(cardOb)} {CardUtils.GetUIDesc(cardOb)}";
+                        var itemDesc = $"{CardUtils.GetOrderDesc(cardOb)}  {CardUtils.GetRarityDesc(cardOb)}  {cardOb.Name}";
                         var isSelected = selectedCardIdx == cardListIdx;
 
                         if (isCardOwned)
                         {
-                            using var ownedColor = ImRaii.PushColor(ImGuiCol.Text, 0xffa8a8a8);
-                            if (ImGui.Selectable($"{CardUtils.GetRarityDesc(cardOb)}  {itemDesc}", isSelected))
+                            using var ownedColor = ImRaii.PushColor(ImGuiCol.Text, SaucyTheme.TextMutedColor);
+                            if (DrawCardListRow(cardOb.Id, itemDesc, isSelected))
                             {
                                 selectedCardIdx = cardListIdx;
                                 OnCardSelectionChanged();
                             }
                         }
-                        else if (ImGui.Selectable($"{CardUtils.GetRarityDesc(cardOb)}  {itemDesc}", isSelected))
+                        else if (DrawCardListRow(cardOb.Id, itemDesc, isSelected))
                         {
                             selectedCardIdx = cardListIdx;
                             OnCardSelectionChanged();
-                        }
-
-                        if (isSelected)
-                        {
-                            ImGui.SetItemDefaultFocus();
                         }
                     }
                 }
@@ -711,26 +705,43 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
         }
         else
         {
-            ImGui.TextColored(SaucyTheme.ColorOr(SaucyTheme.BodyText, ImGuiCol.TextDisabled), TcLoc.T("Not available"));
+            ImGui.TextColored(SaucyTheme.BodyText, TriadStrings.NotAvailable);
         }
     }
 
     private static float GetContentWidth() =>
         MathF.Max(1f, ImGui.GetContentRegionAvail().X);
 
+    private static bool DrawCardListRow(int id, string label, bool isSelected)
+    {
+        var rowX = ImGui.GetCursorPosX();
+        var rowY = ImGui.GetCursorPosY();
+        ImGui.PushID(id);
+        var clicked = ImGui.Selectable("##row"u8, isSelected, ImGuiSelectableFlags.None, new Vector2(0, ImGui.GetTextLineHeight()));
+        ImGui.SetCursorPosX(rowX);
+        ImGui.SetCursorPosY(rowY);
+        ImGui.TextUnformatted(label);
+        ImGui.PopID();
+        return clicked;
+    }
+
+    private static bool PassesTextFilter(ImGuiTextFilterPtr filter, ImU8String text)
+    {
+        bool ret;
+        fixed (byte* textPtr = text)
+        {
+            ret = ImGuiNative.PassFilter(filter.Handle, textPtr, textPtr + text.Length) != 0;
+        }
+
+        text.Recycle();
+        return ret;
+    }
+
     private static Vector2 GetListBoxSize(float visibleLines) =>
         new(GetContentWidth(), ImGui.GetTextLineHeightWithSpacing() * visibleLines);
 
-    private GameCardCollectionFilter ResolveNavigationCollectionFilter()
-    {
-        var collectionFilter = uiReaderCardList.cachedState.GetActiveCollectionFilter();
-        if (showNotOwnedOnly && collectionFilter == GameCardCollectionFilter.All)
-        {
-            return GameCardCollectionFilter.OnlyMissing;
-        }
-
-        return collectionFilter;
-    }
+    private GameCardCollectionFilter ResolveNavigationCollectionFilter() =>
+        uiReaderCardList.cachedState.GetActiveCollectionFilter();
 
     private void OnCardSelectionChanged()
     {
@@ -768,7 +779,7 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
         if (listNpcs.Count > 1)
         {
-            listNpcs.Sort((a, b) => a.Item1.Name.CompareTo(b.Item1.Name));
+            listNpcs.Sort((a, b) => string.Compare(a.Item1.Name, b.Item1.Name, StringComparison.CurrentCulture));
         }
 
         selectedNpcIdx = -1;
@@ -801,7 +812,58 @@ public unsafe class TriadCardSearchWindow : Window, IDisposable
 
         if (listNpcReward.Count > 1)
         {
-            listNpcReward.Sort((a, b) => a.Item1.Name.CompareTo(b.Item1.Name));
+            listNpcReward.Sort((a, b) => string.Compare(a.Item1.Name, b.Item1.Name, StringComparison.CurrentCulture));
+        }
+    }
+
+    private static void DrawPremadeDeckForNpc(TriadNpc npc)
+    {
+        if (npc == null)
+        {
+            return;
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        ImGui.Text(TriadStrings.OptimizedDeck);
+        Widgets.HelpMarker(
+            TriadStrings.BuildsADeckFromYourOwnedCardsAndSavesItToProfileSlot5RunThis);
+
+        var status = TriadRun.DescribePremadeDeckOptimizerStatus(npc);
+        if (!string.IsNullOrEmpty(status))
+        {
+            ImGui.TextWrapped(status);
+        }
+
+        var canRun = TriadRun.CanRequestPremadeDeckOptimizer(npc, out var blockReason);
+        var hasReady = TriadRun.HasPremadeDeckReadyForNpc(npc);
+        var isRunning = TriadRun.IsPremadeOptimizerForNpc(npc);
+
+        using var buildDisabled = ImRaii.Disabled(!canRun || isRunning);
+        if (ImGui.Button(TriadStrings.BuildDeck, new(-1, 0)))
+        {
+            TriadRun.RequestPremadeDeckOptimizer(npc);
+        }
+
+        if (!canRun && !string.IsNullOrEmpty(blockReason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            ImGui.SetTooltip(blockReason);
+        }
+
+        if (hasReady)
+        {
+            using var rebuildDisabled = ImRaii.Disabled(isRunning);
+            if (ImGui.Button(TriadStrings.RebuildDeck, new(-1, 0)))
+            {
+                TriadRun.RequestPremadeDeckOptimizer(npc, true);
+            }
+
+            if (ImGui.IsItemHovered())
+            {
+                ImGui.SetTooltip(TriadStrings.RunsAFreshBuildAndOverwritesTheDeckInProfileSlot5);
+            }
         }
     }
 }

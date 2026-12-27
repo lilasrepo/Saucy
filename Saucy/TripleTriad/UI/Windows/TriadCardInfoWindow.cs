@@ -2,12 +2,12 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
-using Dalamud.Interface.Windowing;
+using Saucy.Resources.Triad;
 using System;
 using System.Numerics;
 namespace Saucy.TripleTriad;
 
-public class TriadCardInfoWindow : Window, IDisposable
+public class TriadCardInfoWindow : ThemedWindow, IDisposable
 {
     private readonly TriadCardSearchWindow cardSearchWindow;
     private readonly UIReaderTriadCardList uiReaderCardList;
@@ -20,7 +20,7 @@ public class TriadCardInfoWindow : Window, IDisposable
     private TriadCard? selectedCard;
     private GameCardInfo? selectedCardInfo;
 
-    public TriadCardInfoWindow(UIReaderTriadCardList uiReaderCardList, TriadCardSearchWindow cardSearchWindow) : base("Card Info")
+    public TriadCardInfoWindow(UIReaderTriadCardList uiReaderCardList, TriadCardSearchWindow cardSearchWindow) : base(TriadStrings.CardInfo + "###SaucyCardInfo")
     {
         this.uiReaderCardList = uiReaderCardList;
         this.cardSearchWindow = cardSearchWindow;
@@ -80,6 +80,9 @@ public class TriadCardInfoWindow : Window, IDisposable
 
     public override void PreDraw()
     {
+        base.PreDraw();
+        // Re-resolve every frame so the title follows a language change without a reload.
+        WindowName = TriadStrings.CardInfo + "###SaucyCardInfo";
         uiReaderCardList.RefreshLiveSelectionState();
         SyncSelectedCardFromReader();
 
@@ -115,14 +118,14 @@ public class TriadCardInfoWindow : Window, IDisposable
         UpdateRewardSource();
     }
 
-    public override void Draw()
+    protected override void DrawContent()
     {
         SyncSelectedCardFromReader();
 
         if (selectedCard != null)
         {
-            var colorName = SaucyTheme.ColorOr(SaucyTheme.SectionTitle, ImGuiCol.Text);
-            var colorGray = SaucyTheme.ColorOr(SaucyTheme.BodyText, ImGuiCol.TextDisabled);
+            var colorName = SaucyTheme.SectionTitle;
+            var colorGray = SaucyTheme.BodyText;
 
             using var windowBg = ImRaii.PushColor(ImGuiCol.WindowBg, ImGui.GetColorU32(ImGuiCol.PopupBg));
             ImGui.TextColored(colorGray, CardUtils.GetOrderDesc(selectedCard));
@@ -152,7 +155,7 @@ public class TriadCardInfoWindow : Window, IDisposable
                 ImGui.AlignTextToFramePadding();
             }
 
-            ImGui.Text(TcLoc.T("Reward from:"));
+            ImGui.Text(TriadStrings.RewardFrom);
 
             if (selectedCardInfo != null && rewardNpc != null && rewardNpcInfo != null && rewardNpcInfo.Location != null)
             {
@@ -171,14 +174,14 @@ public class TriadCardInfoWindow : Window, IDisposable
                 }
                 else
                 {
-                    TriadNpcMapUi.DrawMapLocationRow(rewardNpcInfo.Location, "Show on map", rewardNpc);
+                    TriadNpcMapUi.DrawMapLocationRow(rewardNpcInfo.Location, TriadStrings.ShowOnMap, rewardNpc);
                 }
 
                 ImGui.TextColored(colorGray, rewardNpcRules);
             }
             else
             {
-                ImGui.TextColored(colorGray, TcLoc.T("Not available"));
+                ImGui.TextColored(colorGray, TriadStrings.NotAvailable);
             }
         }
     }
@@ -194,7 +197,7 @@ public class TriadCardInfoWindow : Window, IDisposable
         if (ImGui.IsItemHovered())
         {
             ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            ImGui.SetTooltip(TcLoc.T("Show in NPC tab"));
+            ImGui.SetTooltip(TriadStrings.ShowInNPCTab);
         }
     }
 

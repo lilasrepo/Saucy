@@ -1,23 +1,124 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using Saucy.Arcade;
+using Saucy.FinerMiner;
+using Saucy.OutOnALimb;
+using Saucy.Resources.Dependencies;
 using System;
+
 namespace Saucy;
+
+internal enum GoldSaucerArcadeMachine
+{
+    Cuff,
+    Limb,
+    Miner,
+    Striker,
+    Toss,
+    Paw
+}
+
+[Serializable]
+public class GoldSaucerArcadeRunSettings
+{
+    public bool PlayXTimes { get; set; }
+
+    public int MatchCount { get; set; } = 1;
+
+    public bool EnableFakeBreak { get; set; }
+
+    public int FakeBreakPlayMinutes { get; set; } = 60;
+
+    public int FakeBreakMinutes { get; set; } = 5;
+
+    public MgpStopSettings MgpStop { get; set; } = new();
+
+    public bool RetainerBellTrips { get; set; }
+}
+
+[Serializable]
+public class MgpStopSettings
+{
+    public const int MaxMgp = 9999999;
+
+    public bool Enabled { get; set; }
+
+    public int Target { get; set; } = MaxMgp;
+
+    public unsafe bool IsReached()
+    {
+        if (!Enabled)
+        {
+            return false;
+        }
+
+        var inventory = InventoryManager.Instance();
+        return inventory != null && inventory->GetGoldSaucerCoin() >= Target;
+    }
+}
+
+internal static class GoldSaucerArcadeLifecycle
+{
+    public static void OnModuleEnabled(GoldSaucerArcadeMachine machine)
+    {
+        switch (machine)
+        {
+            case GoldSaucerArcadeMachine.Limb:
+                LimbManager.PrepareSession();
+                break;
+            case GoldSaucerArcadeMachine.Miner:
+                MinerManager.PrepareSession();
+                break;
+            default:
+                ArcadePlayer.Find(machine)!.PrepareSession();
+                break;
+        }
+
+        GoldSaucerArcadeRunSession.BeginSession(machine);
+    }
+
+    public static void OnModuleDisabled(GoldSaucerArcadeMachine machine)
+    {
+        switch (machine)
+        {
+            case GoldSaucerArcadeMachine.Limb:
+                LimbManager.ResetSession();
+                break;
+            case GoldSaucerArcadeMachine.Miner:
+                MinerManager.ResetSession();
+                break;
+            default:
+                ArcadePlayer.Find(machine)!.ResetSession();
+                break;
+        }
+    }
+}
 
 internal static class GoldSaucerArcadeRunSession
 {
-    private static readonly MachineRunState[] States = [new(), new()];
+    private static readonly MachineRunState[] States = Array.ConvertAll(GoldSaucerArcadeMachineHelper.All, static _ => new MachineRunState());
 
     public static GoldSaucerArcadeRunSettings GetSettings(GoldSaucerArcadeMachine machine) =>
         machine switch
         {
             GoldSaucerArcadeMachine.Cuff => C.CuffArcadeRun,
             GoldSaucerArcadeMachine.Limb => C.LimbArcadeRun,
+            GoldSaucerArcadeMachine.Miner => C.MinerArcadeRun,
+            GoldSaucerArcadeMachine.Striker => C.StrikerArcadeRun,
+            GoldSaucerArcadeMachine.Toss => C.TossArcadeRun,
+            GoldSaucerArcadeMachine.Paw => C.PawArcadeRun,
             var _ => throw new ArgumentOutOfRangeException(nameof(machine))
         };
 
-    public static bool PlayXTimes(GoldSaucerArcadeMachine machine) => GetSettings(machine).PlayXTimes;
+    public static bool PlayXTimes(GoldSaucerArcadeMachine machine) =>
+        GetSettings(machine).PlayXTimes && !GoldSaucerGateRunner.Owns(GoldSaucerArcadeMachineHelper.GetModuleName(machine));
+
+    public static bool IsGoalReached(GoldSaucerArcadeMachine machine) =>
+        GetSettings(machine).MgpStop.IsReached() || (PlayXTimes(machine) && GetRemaining(machine) <= 0);
 
     public static void BeginSession(GoldSaucerArcadeMachine machine)
     {
         GoldSaucerArcadeFakeBreak.ResetPlayWindow(machine);
+        ClearStopForDutyFinder(machine);
         SyncSessionCount(machine);
     }
 
@@ -32,11 +133,8 @@ internal static class GoldSaucerArcadeRunSession
         SetRemaining(machine, Math.Max(1, GetSettings(machine).MatchCount));
     }
 
-    public static void ArmStopForDutyFinder(GoldSaucerArcadeMachine machine)
-    {
-        SetRemaining(machine, 0);
+    public static void ArmStopForDutyFinder(GoldSaucerArcadeMachine machine) =>
         SetStopForDutyFinder(machine, true);
-    }
 
     public static void ClearStopForDutyFinder(GoldSaucerArcadeMachine machine) =>
         SetStopForDutyFinder(machine, false);
@@ -46,7 +144,7 @@ internal static class GoldSaucerArcadeRunSession
 
     public static bool ShouldContinue(GoldSaucerArcadeMachine machine)
     {
-        if (GetState(machine).StopForDutyFinder)
+        if (GetState(machine).StopForDutyFinder || GetSettings(machine).MgpStop.IsReached())
         {
             return false;
         }
@@ -81,16 +179,95 @@ internal static class GoldSaucerArcadeRunSession
         GetState(machine).StopForDutyFinder = value;
 
     private static MachineRunState GetState(GoldSaucerArcadeMachine machine) =>
-        machine switch
-        {
-            GoldSaucerArcadeMachine.Cuff => States[0],
-            GoldSaucerArcadeMachine.Limb => States[1],
-            var _ => throw new ArgumentOutOfRangeException(nameof(machine))
-        };
+        States[(int)machine];
 
     private sealed class MachineRunState
     {
         public int Remaining;
         public bool StopForDutyFinder;
+    }
+}
+
+internal static class GoldSaucerArcadeFakeBreak
+{
+    private static readonly DateTime?[] PlayWindowStartUtc = new DateTime?[GoldSaucerArcadeMachineHelper.All.Length];
+    private static readonly DateTime?[] BreakEndsUtc = new DateTime?[GoldSaucerArcadeMachineHelper.All.Length];
+
+    public static void ResetPlayWindow(GoldSaucerArcadeMachine machine)
+    {
+        var index = (int)machine;
+        PlayWindowStartUtc[index] = DateTime.UtcNow;
+        BreakEndsUtc[index] = null;
+    }
+
+    public static void Clear(GoldSaucerArcadeMachine machine)
+    {
+        var index = (int)machine;
+        PlayWindowStartUtc[index] = null;
+        BreakEndsUtc[index] = null;
+    }
+
+    public static bool IsActive(GoldSaucerArcadeMachine machine)
+    {
+        var settings = GoldSaucerArcadeRunSession.GetSettings(machine);
+        if (!settings.EnableFakeBreak)
+        {
+            return false;
+        }
+
+        var index = (int)machine;
+        if (PlayWindowStartUtc[index] == null)
+        {
+            ResetPlayWindow(machine);
+            return false;
+        }
+
+        var breakEnd = BreakEndsUtc[index];
+        if (breakEnd != null)
+        {
+            if (DateTime.UtcNow < breakEnd)
+            {
+                return true;
+            }
+
+            BreakEndsUtc[index] = null;
+            PlayWindowStartUtc[index] = DateTime.UtcNow;
+        }
+
+        var playMinutes = Math.Max(1, settings.FakeBreakPlayMinutes);
+        if ((DateTime.UtcNow - PlayWindowStartUtc[index]!.Value).TotalMinutes < playMinutes)
+        {
+            return false;
+        }
+
+        var breakMinutes = Math.Max(1, settings.FakeBreakMinutes);
+        BreakEndsUtc[index] = DateTime.UtcNow.AddMinutes(breakMinutes);
+        return true;
+    }
+
+    public static bool TryGetStatusLine(GoldSaucerArcadeMachine machine, out string line)
+    {
+        line = string.Empty;
+        var settings = GoldSaucerArcadeRunSession.GetSettings(machine);
+        if (!settings.EnableFakeBreak)
+        {
+            return false;
+        }
+
+        var index = (int)machine;
+        var breakEnd = BreakEndsUtc[index];
+        if (breakEnd == null || DateTime.UtcNow >= breakEnd)
+        {
+            return false;
+        }
+
+        var remaining = breakEnd.Value - DateTime.UtcNow;
+        if (remaining < TimeSpan.Zero)
+        {
+            remaining = TimeSpan.Zero;
+        }
+
+        line = Loc.Format(DependenciesStrings.OnBreakXXRemaining, remaining.Minutes.ToString("D2"), remaining.Seconds.ToString("D2"));
+        return true;
     }
 }

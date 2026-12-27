@@ -1,5 +1,9 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
+using Saucy.Resources.Core;
+using Saucy.Resources.Games;
+using Saucy.Resources.Stats;
+using Saucy.Resources.Triad;
 using System;
 using System.Linq;
 using System.Numerics;
@@ -13,18 +17,33 @@ public partial class PluginUI
 
         (var life, var sess) = (C.Stats, C.SessionStats);
 
-        DrawStatsCard(TcLoc.T("Triple Triad"), TriadHeadline(life), () => DrawTriadRows(life, sess));
-        DrawStatsCard(TcLoc.T("Cuff-a-Cur"), CuffHeadline(life), () => DrawCuffRows(life, sess));
-        DrawStatsCard(TcLoc.T("Out on a Limb"), LimbHeadline(life), () => DrawLimbRows(life, sess));
-        DrawStatsCard(TcLoc.T("Air Force One"), AirForceHeadline(life), () => DrawAirForceRows(life, sess));
+        DrawStatsSection(CoreStrings.TripleTriad, TriadHeadline(life), () => DrawTriadRows(life, sess));
+        DrawStatsSection(GamesStrings.OpenTournament,
+            life.TournamentsPlayed == 0 ? StatsStrings.NoTournamentsPlayed : Loc.Format(StatsStrings.XTournaments, life.TournamentsPlayed.ToString("N0")),
+            () => DrawTournamentRows(life, sess));
+        DrawStatsSection(GamesStrings.BattlehallCup,
+            life.CupMatches == 0 ? StatsStrings.NoCupMatchesPlayed : Loc.Format(StatsStrings.XCupMatches, life.CupMatches.ToString("N0")),
+            () => DrawCupRows(life, sess));
+        DrawStatsSection(CoreStrings.CuffACur, CuffHeadline(life), () => DrawCuffRows(life, sess));
+        DrawStatsSection(CoreStrings.OutOnALimb, LimbHeadline(life), () => DrawLimbRows(life, sess));
+        DrawStatsSection(Loc.T(ModuleDisplayNames.FinerMiner), MinerHeadline(life), () => DrawMinerRows(life, sess));
+        DrawMachineCard(GoldSaucerArcadeMachine.Striker, static stats => (stats.StrikerGamesPlayed, stats.StrikerMGP));
+        DrawMachineCard(GoldSaucerArcadeMachine.Toss, static stats => (stats.TossGamesPlayed, stats.TossMGP));
+        DrawMachineCard(GoldSaucerArcadeMachine.Paw, static stats => (stats.PawGamesPlayed, stats.PawMGP));
+        DrawStatsSection(CoreStrings.AirForceOne, AirForceHeadline(life), () => DrawAirForceRows(life, sess));
+        // B1(api13): Keybound Brawler does not exist on TC yet (its item, NPC and territory ids are above the TC sheets)
+        DrawStatsSection(Loc.T(ModuleDisplayNames.ChocoboRacing), ChocoboRacingHeadline(life), () => DrawChocoboRacingRows(life, sess));
+        DrawStatsSection(Loc.T(ModuleDisplayNames.Mahjong),
+            life.MahjongMatches == 0 ? StatsStrings.NoGamesPlayed : Loc.Format(StatsStrings.XGames, life.MahjongMatches.ToString("N0")),
+            () => DrawMahjongRows(life, sess));
     }
 
     private static void DrawStatsToolbar()
     {
-        ImGui.TextDisabled(TcLoc.T("Hold Ctrl to reset stats."));
+        ImGui.TextDisabled(StatsStrings.HoldCtrlToResetStats);
         ImGui.SameLine();
-        const string lifeLbl = "Reset Lifetime";
-        const string sessLbl = "Reset Session";
+        var lifeLbl = StatsStrings.ResetLifetime;
+        var sessLbl = StatsStrings.ResetSession;
         var pad = ImGui.GetStyle().FramePadding.X * 2f;
         var lifeW = ImGui.CalcTextSize(lifeLbl).X + pad;
         var sessW = ImGui.CalcTextSize(sessLbl).X + pad;
@@ -54,46 +73,87 @@ public partial class PluginUI
     {
         if (s.GamesPlayedWithSaucy == 0)
         {
-            return "no games played";
+            return StatsStrings.NoGamesPlayed;
         }
         var pct = Math.Round(s.GamesWonWithSaucy / (double)s.GamesPlayedWithSaucy * 100, 1);
-        return $"{s.GamesPlayedWithSaucy:N0} games \u00b7 {pct}% win";
+        return Loc.Format(StatsStrings.XGamesXWin, s.GamesPlayedWithSaucy.ToString("N0"), pct);
     }
 
     private static string CuffHeadline(Stats s) =>
-        s.CuffGamesPlayed == 0 ? "no games played" : $"{s.CuffGamesPlayed:N0} games";
+        s.CuffGamesPlayed == 0 ? StatsStrings.NoGamesPlayed : Loc.Format(StatsStrings.XGames, s.CuffGamesPlayed.ToString("N0"));
 
     private static string LimbHeadline(Stats s) =>
-        s.LimbGamesPlayed == 0 ? "no games played" : $"{s.LimbGamesPlayed:N0} games";
+        s.LimbGamesPlayed == 0 ? StatsStrings.NoGamesPlayed : Loc.Format(StatsStrings.XGames, s.LimbGamesPlayed.ToString("N0"));
+
+    private static string MinerHeadline(Stats s) =>
+        s.MinerGamesPlayed == 0 ? StatsStrings.NoGamesPlayed : Loc.Format(StatsStrings.XGames, s.MinerGamesPlayed.ToString("N0"));
 
     private static string AirForceHeadline(Stats s) =>
-        s.AirForceGamesPlayed == 0 ? "no games played" : $"{s.AirForceGamesPlayed:N0} games";
+        s.AirForceGamesPlayed == 0 ? StatsStrings.NoGamesPlayed : Loc.Format(StatsStrings.XGames, s.AirForceGamesPlayed.ToString("N0"));
+
+    private static string BrawlerHeadline(Stats s) =>
+        s.BrawlerGamesPlayed == 0 ? StatsStrings.NoGamesPlayed : Loc.Format(StatsStrings.XGames, s.BrawlerGamesPlayed.ToString("N0"));
+
+    private static string ChocoboRacingHeadline(Stats s) =>
+        s.ChocoboRacesRun == 0 ? StatsStrings.NoRacesRun : Loc.Format(StatsStrings.XRaces, s.ChocoboRacesRun.ToString("N0"));
 
     private static void DrawTriadRows(Stats life, Stats sess)
     {
+        if (life.GamesPlayedWithSaucy > 0)
+        {
+            Widgets.Bar(life.GamesWonWithSaucy / (float)life.GamesPlayedWithSaucy, Widgets.Available, Theme.Colors.Accent.Bright);
+        }
+
         using var table = ImRaii.Table("##stats_triad", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
         if (!table)
         {
             return;
         }
         StatsHeader();
-        StatsRow(TcLoc.T("Games"), life.GamesPlayedWithSaucy, sess.GamesPlayedWithSaucy,
+        StatsRow(StatsStrings.Games, life.GamesPlayedWithSaucy, sess.GamesPlayedWithSaucy,
             perHour: SessionCountPerHour(sess.GamesPlayedWithSaucy, StatsSessionClock.GetTriadElapsedHours()));
-        StatsRow(TcLoc.T("Wins"), life.GamesWonWithSaucy, sess.GamesWonWithSaucy);
-        StatsRow(TcLoc.T("Losses"), life.GamesLostWithSaucy, sess.GamesLostWithSaucy);
-        StatsRow(TcLoc.T("Draws"), life.GamesDrawnWithSaucy, sess.GamesDrawnWithSaucy);
-        StatsRow(TcLoc.T("Cards won"), life.CardsDroppedWithSaucy, sess.CardsDroppedWithSaucy);
-        StatsRow(TcLoc.T("Card resale value"), $"{GetDroppedCardValues(life):N0}", $"{GetDroppedCardValues(sess):N0}");
-        StatsRow(TcLoc.T("MGP won"), $"{life.MGPWon:N0}", $"{sess.MGPWon:N0}", true,
+        StatsRow(StatsStrings.Wins, life.GamesWonWithSaucy, sess.GamesWonWithSaucy);
+        StatsRow(StatsStrings.Losses, life.GamesLostWithSaucy, sess.GamesLostWithSaucy);
+        StatsRow(StatsStrings.Draws, life.GamesDrawnWithSaucy, sess.GamesDrawnWithSaucy);
+        StatsRow(StatsStrings.CardsWon, life.CardsDroppedWithSaucy, sess.CardsDroppedWithSaucy);
+        StatsRow(StatsStrings.CardResaleValue, $"{GetDroppedCardValues(life):N0}", $"{GetDroppedCardValues(sess):N0}");
+        StatsRow(StatsStrings.MGPWon, $"{life.MGPWon:N0}", $"{sess.MGPWon:N0}",
             perHour: SessionMgpPerHour(sess.MGPWon, StatsSessionClock.GetTriadElapsedHours()));
 
         (var lifeNpc, var lifeNpcTip) = TopNpcCell(life);
         (var sessNpc, var sessNpcTip) = TopNpcCell(sess);
-        StatsRow(TcLoc.T("Most played NPC"), lifeNpc, sessNpc, tooltipLife: lifeNpcTip, tooltipSess: sessNpcTip);
+        StatsRow(StatsStrings.MostPlayedNPC, lifeNpc, sessNpc, tooltipLife: lifeNpcTip, tooltipSess: sessNpcTip);
 
         (var lifeCard, var lifeCardTip) = TopCardCell(life);
         (var sessCard, var sessCardTip) = TopCardCell(sess);
-        StatsRow(TcLoc.T("Most won card"), lifeCard, sessCard, tooltipLife: lifeCardTip, tooltipSess: sessCardTip);
+        StatsRow(StatsStrings.MostWonCard, lifeCard, sessCard, tooltipLife: lifeCardTip, tooltipSess: sessCardTip);
+    }
+
+    private static void DrawTournamentRows(Stats life, Stats sess)
+    {
+        using var table = ImRaii.Table("##stats_tournament", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
+        if (!table)
+        {
+            return;
+        }
+        StatsHeader();
+        StatsRow(StatsStrings.Tournaments, life.TournamentsPlayed, sess.TournamentsPlayed);
+        StatsRow(StatsStrings.FirstPlaces, life.TournamentFirstPlaces, sess.TournamentFirstPlaces);
+        StatsRow(StatsStrings.TopThreePlaces, life.TournamentTopThrees, sess.TournamentTopThrees);
+        StatsRow(StatsStrings.MGPWon, life.TournamentMGP, sess.TournamentMGP);
+    }
+
+    private static void DrawCupRows(Stats life, Stats sess)
+    {
+        using var table = ImRaii.Table("##stats_cup", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
+        if (!table)
+        {
+            return;
+        }
+        StatsHeader();
+        StatsRow(StatsStrings.Games, life.CupMatches, sess.CupMatches);
+        StatsRow(StatsStrings.Wins, life.CupWins, sess.CupWins);
+        StatsRow(StatsStrings.CupPoints, life.CupPoints, sess.CupPoints);
     }
 
     private static void DrawCuffRows(Stats life, Stats sess)
@@ -104,12 +164,12 @@ public partial class PluginUI
             return;
         }
         StatsHeader();
-        StatsRow(TcLoc.T("Games"), life.CuffGamesPlayed, sess.CuffGamesPlayed,
+        StatsRow(StatsStrings.Games, life.CuffGamesPlayed, sess.CuffGamesPlayed,
             perHour: SessionCountPerHour(sess.CuffGamesPlayed, StatsSessionClock.GetCuffElapsedHours()));
-        StatsRow(TcLoc.T("Bruisings"), life.CuffBruisings, sess.CuffBruisings);
-        StatsRow(TcLoc.T("Punishings"), life.CuffPunishings, sess.CuffPunishings);
-        StatsRow(TcLoc.T("Brutals"), life.CuffBrutals, sess.CuffBrutals);
-        StatsRow(TcLoc.T("MGP won"), $"{life.CuffMGP:N0}", $"{sess.CuffMGP:N0}", true,
+        StatsRow(StatsStrings.Bruisings, life.CuffBruisings, sess.CuffBruisings);
+        StatsRow(StatsStrings.Punishings, life.CuffPunishings, sess.CuffPunishings);
+        StatsRow(StatsStrings.Brutals, life.CuffBrutals, sess.CuffBrutals);
+        StatsRow(StatsStrings.MGPWon, $"{life.CuffMGP:N0}", $"{sess.CuffMGP:N0}",
             perHour: SessionMgpPerHour(sess.CuffMGP, StatsSessionClock.GetCuffElapsedHours()));
     }
 
@@ -121,10 +181,44 @@ public partial class PluginUI
             return;
         }
         StatsHeader();
-        StatsRow(TcLoc.T("Games"), life.LimbGamesPlayed, sess.LimbGamesPlayed,
+        StatsRow(StatsStrings.Games, life.LimbGamesPlayed, sess.LimbGamesPlayed,
             perHour: SessionCountPerHour(sess.LimbGamesPlayed, StatsSessionClock.GetLimbElapsedHours()));
-        StatsRow(TcLoc.T("MGP won"), $"{life.LimbMGP:N0}", $"{sess.LimbMGP:N0}", true,
+        StatsRow(StatsStrings.MGPWon, $"{life.LimbMGP:N0}", $"{sess.LimbMGP:N0}",
             perHour: SessionMgpPerHour(sess.LimbMGP, StatsSessionClock.GetLimbElapsedHours()));
+    }
+
+    private static void DrawMinerRows(Stats life, Stats sess)
+    {
+        using var table = ImRaii.Table("##stats_miner", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
+        if (!table)
+        {
+            return;
+        }
+        StatsHeader();
+        StatsRow(StatsStrings.Games, life.MinerGamesPlayed, sess.MinerGamesPlayed,
+            perHour: SessionCountPerHour(sess.MinerGamesPlayed, StatsSessionClock.GetMinerElapsedHours()));
+        StatsRow(StatsStrings.MGPWon, $"{life.MinerMGP:N0}", $"{sess.MinerMGP:N0}",
+            perHour: SessionMgpPerHour(sess.MinerMGP, StatsSessionClock.GetMinerElapsedHours()));
+    }
+
+    private static void DrawMachineCard(GoldSaucerArcadeMachine machine, Func<Stats, (int Games, int Mgp)> read)
+    {
+        var (life, sess) = (read(C.Stats), read(C.SessionStats));
+        DrawStatsSection(Loc.T(GoldSaucerArcadeMachineHelper.GetDisplayName(machine)),
+            life.Games == 0 ? StatsStrings.NoGamesPlayed : Loc.Format(StatsStrings.XGames, life.Games.ToString("N0")),
+            () =>
+            {
+                using var table = ImRaii.Table($"##stats_{machine}", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
+                if (!table)
+                {
+                    return;
+                }
+
+                var hours = StatsSessionClock.GetMachineElapsedHours(machine);
+                StatsHeader();
+                StatsRow(StatsStrings.Games, life.Games, sess.Games, perHour: SessionCountPerHour(sess.Games, hours));
+                StatsRow(StatsStrings.MGPWon, $"{life.Mgp:N0}", $"{sess.Mgp:N0}", perHour: SessionMgpPerHour(sess.Mgp, hours));
+            });
     }
 
     private static void DrawAirForceRows(Stats life, Stats sess)
@@ -135,10 +229,50 @@ public partial class PluginUI
             return;
         }
         StatsHeader();
-        StatsRow(TcLoc.T("Games"), life.AirForceGamesPlayed, sess.AirForceGamesPlayed,
+        StatsRow(StatsStrings.Games, life.AirForceGamesPlayed, sess.AirForceGamesPlayed,
             perHour: SessionCountPerHour(sess.AirForceGamesPlayed, StatsSessionClock.GetAirForceElapsedHours()));
-        StatsRow(TcLoc.T("MGP won"), $"{life.AirForceMGP:N0}", $"{sess.AirForceMGP:N0}", true,
+        StatsRow(StatsStrings.MGPWon, $"{life.AirForceMGP:N0}", $"{sess.AirForceMGP:N0}",
             perHour: SessionMgpPerHour(sess.AirForceMGP, StatsSessionClock.GetAirForceElapsedHours()));
+    }
+
+    private static void DrawBrawlerRows(Stats life, Stats sess)
+    {
+        using var table = ImRaii.Table("##stats_brawler", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
+        if (!table) return;
+        StatsHeader();
+        var hours = StatsSessionClock.GetBrawlerElapsedHours();
+        StatsRow(StatsStrings.Games, life.BrawlerGamesPlayed, sess.BrawlerGamesPlayed,
+            perHour: SessionCountPerHour(sess.BrawlerGamesPlayed, hours));
+        StatsRow(StatsStrings.MGPWon, life.BrawlerMGP, sess.BrawlerMGP,
+            perHour: SessionMgpPerHour(sess.BrawlerMGP, hours));
+        StatsRow(StatsStrings.MGCWon, life.BrawlerMGC, sess.BrawlerMGC,
+            perHour: SessionCountPerHour(sess.BrawlerMGC, hours));
+    }
+
+    private static void DrawChocoboRacingRows(Stats life, Stats sess)
+    {
+        using var table = ImRaii.Table("##stats_chocobo_racing", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
+        if (!table) return;
+        StatsHeader();
+        var hours = StatsSessionClock.GetChocoboRacingElapsedHours();
+        StatsRow(StatsStrings.Races, life.ChocoboRacesRun, sess.ChocoboRacesRun,
+            perHour: SessionCountPerHour(sess.ChocoboRacesRun, hours));
+        StatsRow(StatsStrings.Wins, life.ChocoboRaceWins, sess.ChocoboRaceWins,
+            perHour: SessionCountPerHour(sess.ChocoboRaceWins, hours));
+        StatsRow(StatsStrings.MGPWon, life.ChocoboRaceMGP, sess.ChocoboRaceMGP,
+            perHour: SessionMgpPerHour(sess.ChocoboRaceMGP, hours));
+    }
+
+    private static void DrawMahjongRows(Stats life, Stats sess)
+    {
+        using var table = ImRaii.Table("##stats_mahjong", 4, ImGuiTableFlags.NoBordersInBody | ImGuiTableFlags.SizingStretchProp);
+        if (!table) return;
+        StatsHeader();
+        var hours = StatsSessionClock.GetMahjongElapsedHours();
+        StatsRow(StatsStrings.Games, life.MahjongMatches, sess.MahjongMatches,
+            perHour: SessionCountPerHour(sess.MahjongMatches, hours));
+        StatsRow(StatsStrings.Wins, life.MahjongWins, sess.MahjongWins,
+            perHour: SessionCountPerHour(sess.MahjongWins, hours));
     }
 
     private static (string display, string? tooltip) TopNpcCell(Stats s)
@@ -148,7 +282,7 @@ public partial class PluginUI
             return ("\u2014", null);
         }
         var top = s.NPCsPlayed.OrderByDescending(x => x.Value).First();
-        return ($"{top.Key} ({top.Value:N0})", $"{top.Value:N0} games vs {top.Key}");
+        return ($"{top.Key} ({top.Value:N0})", Loc.Format(StatsStrings.XGamesVsX, top.Value.ToString("N0"), top.Key));
     }
 
     private static (string display, string? tooltip) TopCardCell(Stats s)
@@ -158,8 +292,8 @@ public partial class PluginUI
             return ("\u2014", null);
         }
         var top = s.CardsWon.OrderByDescending(x => x.Value).First();
-        var name = TriadCardDB.Get().FindById((int)top.Key)?.Name ?? $"Card #{top.Key}";
-        return ($"{name} ({top.Value:N0})", $"{name} won {top.Value:N0}\u00d7");
+        var name = TriadCardDB.Get().FindById((int)top.Key)?.Name ?? Loc.Format(TriadStrings.CardX, top.Key);
+        return ($"{name} ({top.Value:N0})", Loc.Format(StatsStrings.XWonX, name, top.Value.ToString("N0")));
     }
 
     private static void StatsHeader()
@@ -172,30 +306,28 @@ public partial class PluginUI
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
         ImGui.TableNextColumn();
-        RightAlignCellText("Lifetime", SaucyTheme.ColorOr(SaucyTheme.ColumnHeader, ImGuiCol.Text));
+        RightAlignCellText(StatsStrings.Lifetime, SaucyTheme.TextMutedColor);
         ImGui.TableNextColumn();
-        RightAlignCellText("Session", SaucyTheme.ColorOr(SaucyTheme.ColumnHeader, ImGuiCol.Text));
+        RightAlignCellText(StatsStrings.Session, SaucyTheme.TextMutedColor);
         ImGui.TableNextColumn();
-        RightAlignCellText("Per Hour", SaucyTheme.ColorOr(SaucyTheme.ColumnHeader, ImGuiCol.Text));
+        RightAlignCellText(StatsStrings.PerHour, SaucyTheme.TextMutedColor);
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(TcLoc.T("Session rate since the first counted game of this minigame."));
+            ImGui.SetTooltip(StatsStrings.SessionRateSinceTheFirstCountedGameOfThisMinigame);
         }
     }
 
-    private static void StatsRow(string label, int life, int sess, bool accent = false, string? perHour = null) =>
-        StatsRow(label, life.ToString("N0"), sess.ToString("N0"), accent, perHour: perHour);
+    private static void StatsRow(string label, int life, int sess, string? perHour = null) =>
+        StatsRow(label, life.ToString("N0"), sess.ToString("N0"), perHour: perHour);
 
-    private static void StatsRow(string label, string life, string sess, bool accent = false,
+    private static void StatsRow(string label, string life, string sess,
         string? tooltipLife = null, string? tooltipSess = null, string? perHour = null)
     {
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
         ImGui.TextDisabled(label);
 
-        var col = accent
-            ? SaucyTheme.ColorOr(SaucyTheme.BodyTextAccent, ImGuiCol.Text)
-            : SaucyTheme.ColorOr(SaucyTheme.BodyText, ImGuiCol.Text);
+        var col = SaucyTheme.BodyText;
 
         ImGui.TableNextColumn();
         RightAlignCellText(life, col);
@@ -237,8 +369,8 @@ public partial class PluginUI
         ImGui.TextColored(color, text);
     }
 
-    private static void DrawStatsCard(string name, string subtitle, Action body) =>
-        SaucyTheme.DrawCard(name, subtitle, body);
+    private static void DrawStatsSection(string name, string subtitle, Action body) =>
+        SaucyTheme.DrawSection(name, subtitle, body);
 
     private static string SessionMgpPerHour(int sessionMgp, double elapsedHours)
     {

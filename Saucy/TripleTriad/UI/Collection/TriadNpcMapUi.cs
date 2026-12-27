@@ -3,6 +3,7 @@ using Dalamud.Game.Text.SeStringHandling.Payloads;
 using Dalamud.Interface;
 using Dalamud.Interface.Components;
 using Saucy.IPC;
+using Saucy.Resources.Triad;
 namespace Saucy.TripleTriad;
 
 internal static class TriadNpcMapUi
@@ -51,11 +52,11 @@ internal static class TriadNpcMapUi
 
         if (rightClick)
         {
-            TriadMapNavigation.HandleMapClick(location, npc, goal: TriadNavigationGoal.FarmMgp);
+            TriadMapNavigation.HandleMapClick(location, npc, TriadNavigationGoal.FarmMgp);
         }
         else if (leftClick)
         {
-            TriadMapNavigation.HandleMapClick(location, npc, goal: TriadNavigationGoal.FarmCards);
+            TriadMapNavigation.HandleMapClick(location, npc, TriadNavigationGoal.FarmCards);
         }
     }
 
@@ -76,7 +77,7 @@ internal static class TriadNpcMapUi
     {
         if (TriadBattleHall.ShouldBlockMapNavigation(npc, location))
         {
-            return $"{showOnMapTooltip}\nThe Battlehall is a Duty Finder instance.\nSaucy cannot path there.";
+            return $"{showOnMapTooltip}\n{TriadStrings.TheBattlehallIsADutyFinderInstanceSaucyCannotPathThere}";
         }
 
         var unlockLine = TriadNpcUnlockHelper.TryGetTooltipLine(npc);
@@ -85,34 +86,21 @@ internal static class TriadNpcMapUi
             return $"{showOnMapTooltip}\n{unlockLine}";
         }
 
-        if (!Vnavmesh.IsInstalled)
+        if (!MappingTheRealm.IsInstalled)
         {
-            return $"{showOnMapTooltip}\nInstall vnavmesh to walk to this NPC.";
+            return $"{showOnMapTooltip}\n{TriadStrings.InstallOrUpdateMappingTheRealmToTravelToThisNPC}";
         }
 
-        var lines = $"{showOnMapTooltip}\nLeft-click: path there and farm missing cards.";
-        if (npc != null)
+        if (npc == null)
         {
-            lines += "\nRight-click: path there and farm MGP.";
-            lines += "\nEnables Triple Triad automation on arrival.";
-            lines += "\nLeft-click uses MGP farm if you already have every card from this NPC.";
-            lines += "\nLeft-click with missing cards builds an optimized deck even if that option is off.";
-        }
-        else
-        {
-            lines = $"{showOnMapTooltip}\nClick to path with vnavmesh.";
+            return showOnMapTooltip;
         }
 
-        if (Lifestream.IsInstalled)
-        {
-            lines += "\nUses Lifestream for travel (aetheryte or aethernet shard).";
-            var route = MultiAreaRouteRegistry.FindRoute(location);
-            if (route?.TooltipHint != null)
-            {
-                lines += $"\n{route.TooltipHint}";
-            }
-        }
-
+        var lines = $"{showOnMapTooltip}\n{TriadStrings.LeftClickPathThereAndFarmMissingCards}";
+        lines += "\n" + TriadStrings.RightClickPathThereAndFarmMGP;
+        lines += "\n" + TriadStrings.EnablesTripleTriadAutomationOnArrival;
+        lines += "\n" + TriadStrings.LeftClickUsesMGPFarmIfYouAlreadyHaveEveryCardFromThisNPC;
+        lines += "\n" + TriadStrings.LeftClickWithMissingCardsBuildsAnOptimizedDeckEvenIfThatOpti;
         return lines;
     }
 }

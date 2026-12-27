@@ -1,4 +1,5 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
 using System;
 namespace Saucy.TripleTriad;
 
@@ -6,6 +7,8 @@ internal static unsafe class TriadRematchAutomation
 {
     private const int ResultOutcomeFallbackFrames = 120;
     private const int RematchRetryCooldownFrames = 15;
+    private const int RematchMessageAtkValueIndex = 3;
+    private const uint RematchDeclinedAddonRow = 9196; // Your opponent does not seek a rematch.
 
     private static int framesSinceRematchAttempt;
     private static bool sessionEndDismissRequested;
@@ -76,11 +79,6 @@ internal static unsafe class TriadRematchAutomation
             resultAddonPtr = (nint)liveResult;
         }
 
-        if (TriadCardFarmSession.IsModeActive() && TriadCardFarmSession.IsDropVerificationPending())
-        {
-            return;
-        }
-
         if (resultAddonPtr == lastRecordedResultAddonPtr)
         {
             return;
@@ -98,12 +96,13 @@ internal static unsafe class TriadRematchAutomation
         }
 
         lastRecordedResultAddonPtr = resultAddonPtr;
+        TriadRunSession.HasPlayedMatch = true;
         TriadCardFarmSession.EnsureArmed();
 
         if (TriadCardFarmSession.IsModeActive())
         {
             sessionEndDismissRequested = false;
-            if (!TriadCardFarmSession.IsComplete())
+            if (TriadRunSession.ShouldContinue())
             {
                 RequestRematch();
             }
@@ -125,7 +124,8 @@ internal static unsafe class TriadRematchAutomation
             return;
         }
 
-        if (TriadRunSession.PlayXTimes && !TriadRunSession.PlayUntilAllCardsDropOnce && !TriadRunSession.PlayUntilCardDrops)
+        if (TriadRunSession.PlayXTimes && !TriadRunSession.PlayUntilAllCardsDropOnce && !TriadRunSession.PlayUntilCardDrops &&
+            (!C.TriadWinsOnly || UIReaderTriadResults.IsWin(resultAddon)))
         {
             TriadRunSession.MatchesCompletedThisSession++;
             if (TriadRunSession.NumberOfTimes > 0)
@@ -189,13 +189,8 @@ internal static unsafe class TriadRematchAutomation
             framesWaitingForResultOutcome = 0;
         }
 
-        if (TriadCardFarmSession.IsModeActive() && TriadCardFarmSession.HasPendingDrops())
+        if (TriadCardFarmSession.IsModeActive() && TriadRunSession.ShouldContinue())
         {
-            if (TriadCardFarmSession.IsDropVerificationPending())
-            {
-                return true;
-            }
-
             sessionEndDismissRequested = false;
             if (!RematchPending && IsResultMatchRecorded((nint)addon))
             {
@@ -203,9 +198,6 @@ internal static unsafe class TriadRematchAutomation
             }
         }
 
-        // Wait for the results reader to publish stats (MGP/card rewards populate a
-        // moment after the addon reports ready) before recording and moving on;
-        // the reader's own frame fallback bounds how long this can stall.
         if (TriadRunSession.ModuleEnabled &&
             !IsResultMatchRecorded((nint)addon) &&
             !uiReaderMatchResults.HasPendingNotify &&
@@ -216,13 +208,8 @@ internal static unsafe class TriadRematchAutomation
 
         if (sessionEndDismissRequested)
         {
-            if (TriadCardFarmSession.IsModeActive() && TriadCardFarmSession.HasPendingDrops())
+            if (TriadCardFarmSession.IsModeActive() && TriadRunSession.ShouldContinue())
             {
-                if (TriadCardFarmSession.IsDropVerificationPending())
-                {
-                    return true;
-                }
-
                 sessionEndDismissRequested = false;
                 if (!RematchPending)
                 {
@@ -252,11 +239,6 @@ internal static unsafe class TriadRematchAutomation
             return false;
         }
 
-        if (TriadCardFarmSession.IsDropVerificationPending())
-        {
-            return true;
-        }
-
         if (framesSinceRematchAttempt > 0)
         {
             framesSinceRematchAttempt--;
@@ -273,6 +255,20 @@ internal static unsafe class TriadRematchAutomation
             if (DidEnterRematchFlow())
             {
                 ClearRematchPending();
+                return true;
+            }
+
+            if (IsRematchDeclined(addon))
+            {
+                if (TryDismissTriadResult(addon))
+                {
+                    ClearRematchPending();
+                }
+                else
+                {
+                    framesSinceRematchAttempt = RematchRetryCooldownFrames;
+                }
+
                 return true;
             }
 
@@ -326,20 +322,23 @@ internal static unsafe class TriadRematchAutomation
         return !addon->IsVisible;
     }
 
-    private static bool TryFireResultRematch(AtkUnitBase* addon)
+    private static void TryFireResultRematch(AtkUnitBase* addon)
     {
         try
         {
             addon->FireCallbackInt(0);
             addon->Update(0);
-            return true;
         }
         catch (Exception ex)
         {
             Svc.Log.Verbose(ex, "[TriadRematchAutomation] Result FireCallbackInt(0) failed");
-            return false;
         }
     }
+
+    private static bool IsRematchDeclined(AtkUnitBase* addon) =>
+        addon->AtkValuesCount > RematchMessageAtkValueIndex &&
+        addon->AtkValues[RematchMessageAtkValueIndex].GetValueAsString() ==
+        Svc.Data.GetExcelSheet<Addon>().GetRow(RematchDeclinedAddonRow).Text.ToString();
 
     private static bool DidEnterRematchFlow() =>
         TriadUiState.IsPrepDeckSelectVisible() || TriadUiState.IsMatchRegistrationVisible();

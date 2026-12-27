@@ -2,7 +2,6 @@ using ECommons.EzIpcManager;
 using System;
 namespace Saucy.IPC;
 
-[IPC(IPCNames.AutoRetainer)]
 internal static class AutoRetainerIpc
 {
     [EzIPC("PluginState.IsBusy")]
@@ -61,9 +60,9 @@ internal static class AutoRetainerIpc
         {
             AbortAllTasksRpc();
         }
-        catch
+        catch (Exception ex)
         {
-            // ignored
+            Svc.Log.Verbose(ex, "[AutoRetainer] Abort failed");
         }
     }
 }

@@ -2,8 +2,10 @@ using ECommons.Throttlers;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Saucy.Framework;
+using Saucy.OutOnALimb.ECEmbedded;
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using static ECommons.GenericHelpers;
 namespace Saucy.OutOnALimb;
 
@@ -22,6 +24,14 @@ public unsafe partial class LimbManager
         HasLimbMinigameUi() ||
         ObjectHelper.HasInitiatedArcadeMenu(ArcadeMachineScopes.Limb) ||
         (ArcadeMachineGate.IsInFlow(ArcadeMachineScopes.Limb) && ArcadeMachineGate.HasVisibleArcadeStartMenu());
+
+    private bool IsInTargetZone(AtkUnitBase* addon) =>
+        *(int*)((byte*)addon + HitZoneOffset) == Cfg.LimbDifficulty switch
+        {
+            LimbDifficulty.Titan => 2,
+            LimbDifficulty.Morbol => 1,
+            var _ => 0
+        };
 
     private void RunLimbMinigame()
     {
@@ -47,10 +57,7 @@ public unsafe partial class LimbManager
         {
             if (TryGetAddonByName<AtkUnitBase>("MiniGameAimg", out var addon) && IsAddonReady(addon))
             {
-                var reference = addon->GetNodeById(NodeIDs[Cfg.LimbDifficulty]);
-                var cursor = addon->GetNodeById(39);
-                var iCursor = 400 - cursor->Height;
-                if (iCursor > reference->Y && iCursor < reference->Y + Heights[Cfg.LimbDifficulty])
+                if (IsInTargetZone(addon))
                 {
                     SafeClickButtonAimg();
                 }
@@ -75,7 +82,8 @@ public unsafe partial class LimbManager
                     if (OldState != 3)
                     {
                         PreviousHealth = GetHealth(addon);
-                        if (reader.SwingsLeft == 10)
+                        // A reload mid-tree leaves the results empty, and the search throws on an empty list.
+                        if (reader.SwingsLeft == 10 || Results.Count == 0)
                         {
                             PluginLog.Debug("Out on a limb - GAME RESET");
                             Reset();
@@ -180,7 +188,7 @@ public unsafe partial class LimbManager
             return;
         }
 
-        var rawTimer = LimbArcadeTimer.TryGetSecondsRemaining();
+        var rawTimer = TryGetArcadeSecondsRemaining();
         var secondsRemaining = rawTimer ?? 0;
         var continueRound = secondsRemaining > Cfg.MinSecondsForAnotherRound;
 
@@ -226,6 +234,23 @@ public unsafe partial class LimbManager
 
     private int GetNextTargetCursorPos()
     {
+        foreach (var x in Results)
+        {
+            if (x.Power == HitPower.Maximum)
+            {
+                return x.Position;
+            }
+        }
+
+        // A strong hit is only near the sweet spot, so repeating it never hits the jackpot.
+        foreach (var strong in Results.Where(x => x.Power == HitPower.Strong).ToArray())
+        {
+            if (TryGetProbeNear(strong.Position, out var probe))
+            {
+                return probe;
+            }
+        }
+
         for (var i = MinIndex; i < Results.Count; i++)
         {
             var current = Results[i];
@@ -254,14 +279,9 @@ public unsafe partial class LimbManager
             }
         }
 
-        foreach (var x in StartingPoints)
+        int[] adjustedPoints = [.. StartingPoints.Where(z => !IsStartingPointChecked(z))];
+        if (adjustedPoints.Length > 0)
         {
-            int[] adjustedPoints = [.. StartingPoints.Where(z => !IsStartingPointChecked(z))];
-            if (adjustedPoints.Length == 0)
-            {
-                break;
-            }
-
             var transformedPoints = adjustedPoints.Select(z => GetClosestResultPoint(z)
                     .Position)
                 .ToArray();
@@ -287,6 +307,49 @@ public unsafe partial class LimbManager
         var res = unobserveds[Random.Shared.Next(unobserveds.Length)].Position;
         PluginLog.Debug($"Returning random unobserved point {res}");
         return res;
+    }
+
+    private bool TryGetProbeNear(int position, out int probe)
+    {
+        for (var offset = Math.Max(Cfg.Step, 2) / 2; offset >= 1; offset /= 2)
+        {
+            foreach (var candidate in new[] { position - offset, position + offset })
+            {
+                if (candidate is < 0 or > 100)
+                {
+                    continue;
+                }
+
+                var existing = Results.FirstOrDefault(x => x.Position == candidate);
+                if (existing == null)
+                {
+                    var index = Results.FindIndex(x => x.Position > candidate);
+                    if (index < 0)
+                    {
+                        Results.Add(new(candidate, HitPower.Unobserved));
+                    }
+                    else
+                    {
+                        Results.Insert(index, new(candidate, HitPower.Unobserved));
+                        if (index <= MinIndex)
+                        {
+                            MinIndex++;
+                        }
+                    }
+                }
+                else if (existing.Power != HitPower.Unobserved)
+                {
+                    continue;
+                }
+
+                PluginLog.Debug($"Probing {candidate} near strong hit at {position}");
+                probe = candidate;
+                return true;
+            }
+        }
+
+        probe = 0;
+        return false;
     }
 
     private HitResult GetClosestResultPoint(int point) => Results.OrderBy(x => Math.Abs(point - x.Position))
@@ -338,4 +401,34 @@ public unsafe partial class LimbManager
             PluginLog.Debug($"{result}");
         }
     }
+
+    private static int? TryGetArcadeSecondsRemaining()
+    {
+        var data = AtkStage.Instance()->GetNumberArrayData(NumberArrayType.GoldSaucerArcadeMachine);
+        if (data == null)
+        {
+            return null;
+        }
+
+        return data->IntArray[2];
+    }
+}
+
+[StructLayout(LayoutKind.Explicit)]
+internal unsafe struct AddonMiniGameBotanist
+{
+    [FieldOffset(0)] public AtkUnitBase AtkUnitBase;
+    [FieldOffset(0x2D1)] public byte HitPendingRaw;
+    [FieldOffset(0x328)] public uint Health;
+
+    public readonly bool HitPending => HitPendingRaw != 0;
+
+    internal static AddonMiniGameBotanist* From(AtkUnitBase* addon) => (AddonMiniGameBotanist*)addon;
+}
+
+public unsafe class ReaderMiniGameBotanist(AtkUnitBase* UnitBase, int BeginOffset = 0) : AtkReader(UnitBase, BeginOffset)
+{
+    public uint State => ReadUInt(0) ?? 0;
+
+    public uint SwingsLeft => ReadUInt(11) ?? 0;
 }

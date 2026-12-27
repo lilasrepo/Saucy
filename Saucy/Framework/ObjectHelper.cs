@@ -2,8 +2,8 @@ using Dalamud.Game.ClientState.Objects.Types;
 using ECommons.GameHelpers;
 using ECommons.Throttlers;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
-using Saucy.IPC;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
@@ -51,6 +51,20 @@ public static unsafe class ObjectHelper
     private static bool IsRememberedObject(string scope, IGameObject obj) =>
         LastKnownObjectIds.TryGetValue(scope, out var id) && obj.GameObjectId == id;
 
+    public static bool TryGetRememberedTarget(string scope, out uint baseId, out Vector3 position)
+    {
+        baseId = 0;
+        position = default;
+        if (!TryGetRememberedObject(scope, out var obj) || obj == null)
+        {
+            return false;
+        }
+
+        baseId = obj.DataId;
+        position = obj.Position;
+        return true;
+    }
+
     private static bool TryGetRememberedObject(string scope, out IGameObject? obj)
     {
         obj = null;
@@ -91,14 +105,25 @@ public static unsafe class ObjectHelper
                  Svc.Targets.SoftTarget?.GameObjectId == remembered.GameObjectId));
     }
 
-    private static bool MatchesObject(IGameObject? obj, string scope)
+    public static uint GetActiveEventId(EventHandlerContent content)
     {
-        if (obj == null || !TrackedScopes.TryGetValue(scope, out var baseIds))
+        var framework = EventFramework.Instance();
+        if (framework == null)
         {
-            return false;
+            return 0;
         }
 
-        return MatchesObject(scope, obj, baseIds, CustomMatchers.GetValueOrDefault(scope));
+        foreach (var (_, handler) in framework->EventHandlerModule.EventHandlerMap)
+        {
+            if (handler.Value != null &&
+                handler.Value->Info.EventId.ContentId == content &&
+                handler.Value->GetEventGameObject() != null)
+            {
+                return handler.Value->Info.EventId.Id;
+            }
+        }
+
+        return 0;
     }
 
     public static bool HasInitiatedArcadeMenu(string scope) =>
@@ -131,39 +156,6 @@ public static unsafe class ObjectHelper
         }
 
         return closest;
-    }
-
-    public static bool TryMoveToBaseId(uint baseId, float closeRange = Vnavmesh.NpcCloseRange)
-    {
-        var obj = FindNearestByBaseId(baseId);
-        if (obj == null || !Vnavmesh.IsInstalled)
-        {
-            return false;
-        }
-
-        return Vnavmesh.TryMoveTo(obj.Position, false, closeRange);
-    }
-
-    public static bool HasArrivedAt(IGameObject obj, float closeRange = Vnavmesh.NpcCloseRange) =>
-        Vnavmesh.TickArrival(obj.Position, closeRange);
-
-    public static bool TryInteractWithBaseId(
-        uint baseId,
-        float interactRange = Vnavmesh.NpcCloseRange,
-        string throttleKey = "Saucy.Object.Interact")
-    {
-        if (!Player.Interactable)
-        {
-            return false;
-        }
-
-        var obj = FindNearestByBaseId(baseId, interactRange + 1f);
-        if (obj == null || Player.DistanceTo(obj) > interactRange)
-        {
-            return false;
-        }
-
-        return TryInteractWithObject(obj, throttleKey);
     }
 
     public static IGameObject? FindNearest(
@@ -219,6 +211,22 @@ public static unsafe class ObjectHelper
         }
 
         return null;
+    }
+
+    public static bool HasNamePlateIcon(IGameObject obj) => ((GameObject*)obj.Address)->NamePlateIconId != 0;
+
+    public static float GetMachineDistance(IGameObject obj) =>
+        IsInInteractRange(obj) ? 0f : GetHorizontalEdgeDistance(obj);
+
+    public static bool IsWithinHorizontalRange(Vector3 destination, float range) =>
+        Vector2.Distance(new(Player.Position.X, Player.Position.Z), new(destination.X, destination.Z)) <= range;
+
+    public static bool IsInInteractRange(IGameObject obj)
+    {
+        var player = Svc.ClientState.LocalPlayer;
+        var eventFramework = EventFramework.Instance();
+        return player != null && eventFramework != null &&
+               eventFramework->CheckInteractRange((GameObject*)player.Address, (GameObject*)obj.Address, 1, false);
     }
 
     public static bool TryInteractWithObject(

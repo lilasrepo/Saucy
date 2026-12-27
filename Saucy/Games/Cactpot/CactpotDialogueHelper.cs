@@ -3,6 +3,7 @@ using ECommons.UIHelpers.AddonMasterImplementations;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
 using Saucy.Framework;
 using System;
 using static ECommons.GenericHelpers;
@@ -13,22 +14,15 @@ internal static unsafe class CactpotDialogueHelper
 {
     public const int JumboBrokerEntryCount = 6;
 
+    private const uint BuyMiniTicketTextId = 101; // Purchase a Mini Cactpot ticket
+
+    private static string BuyMiniTicketText =>
+        field ??= Svc.Data.GetExcelSheet<GoldSaucerTextData>().GetRow(BuyMiniTicketTextId).Text.ExtractText();
+
     public static bool HasNpcDialogueUi() =>
         TalkHelper.IsVisible() ||
         SelectStringHelper.IsNpcListMenuVisible() ||
         SelectYesnoHelper.IsVisible();
-
-    public static bool IsCashierUiVisible() => HasNpcDialogueUi();
-
-    public static bool IsLotteryWeeklyUiVisible() =>
-        SelectStringHelper.TryGetLotteryWeeklyMenu(out _) ||
-        (SelectYesnoHelper.TryGetVisible(out var yesno) &&
-         SelectYesnoHelper.ShouldPressLotteryYesno(yesno, AgentId.LotteryWeekly));
-
-    public static bool IsLotteryDailyUiVisible() =>
-        SelectStringHelper.TryGetLotteryDailyMenu(out _) ||
-        (SelectYesnoHelper.TryGetVisible(out var yesno) &&
-         SelectYesnoHelper.ShouldPressLotteryYesno(yesno, AgentId.LotteryDaily));
 
     public static bool IsJumboRewardListVisible() =>
         TryGetAddonByName<AtkUnitBase>("LotteryWeeklyRewardList", out var addon) &&
@@ -69,6 +63,20 @@ internal static unsafe class CactpotDialogueHelper
         }
 
         return TryGetSelectStringEntryCount(menu, out var count) && count == JumboBrokerEntryCount;
+    }
+
+    // With all tickets bought the broker's menu has no purchase entry, and left open it keeps the player occupied.
+    public static void LeaveJumboBrokerWithoutPurchase()
+    {
+        if (SelectStringHelper.TryGetVisibleSelectString(out var menu) &&
+            ObjectHelper.IsTargeting(CactpotNpcs.JumboBrokerScope) &&
+            TryGetSelectStringEntryCount(menu, out var count) &&
+            count == JumboBrokerEntryCount - 1 &&
+            EzThrottler.Throttle("Saucy.JumboCactpot.LeaveBroker", 1000))
+        {
+            SelectStringHelper.TrySelectEntry(menu, count - 1);
+            Svc.Log.Info("[JumboCactpot] No ticket left to buy, leaving the broker.");
+        }
     }
 
     public static bool TryAdvanceTalk(string scope, string throttleKey, AgentId lotteryAgent)
@@ -117,7 +125,7 @@ internal static unsafe class CactpotDialogueHelper
             return false;
         }
 
-        if (QuestDialogueGuard.ShouldBlockYesno(
+        if (NpcDialogueGate.ShouldBlockQuestDialogue(
                 ObjectHelper.IsTargeting(scope) || IsTargetingCashier()))
         {
             return false;
@@ -236,8 +244,9 @@ internal static unsafe class CactpotDialogueHelper
     private static bool TrySelectLotteryMenu(AgentId lotteryAgent) =>
         lotteryAgent switch
         {
-            AgentId.LotteryDaily => SelectStringHelper.TryGetLotteryDailyMenu(out var dailyMenu) &&
-                                    TrySelectFromMenu(dailyMenu, lotteryAgent),
+            AgentId.LotteryDaily => SelectStringHelper.TrySelectIconStringEntry(BuyMiniTicketText) ||
+                                    (SelectStringHelper.TryGetLotteryDailyMenu(out var dailyMenu) &&
+                                     TrySelectFromMenu(dailyMenu, lotteryAgent)),
             AgentId.LotteryWeekly => SelectStringHelper.TryGetLotteryWeeklyMenu(out var weeklyMenu) &&
                                      TrySelectFromMenu(weeklyMenu, lotteryAgent),
             _ => false
@@ -253,16 +262,6 @@ internal static unsafe class CactpotDialogueHelper
         if (lotteryAgent == AgentId.LotteryWeekly && IsJumboBrokerPurchaseMenu(menu))
         {
             return false;
-        }
-
-        if (lotteryAgent == AgentId.LotteryDaily && SelectStringHelper.IsLotteryDailyYesnoMenu(menu))
-        {
-            return SelectStringHelper.TrySelectYesEntry(menu);
-        }
-
-        if (lotteryAgent == AgentId.LotteryWeekly && SelectStringHelper.IsLotteryWeeklyYesnoMenu(menu))
-        {
-            return SelectStringHelper.TrySelectYesEntry(menu);
         }
 
         return SelectStringHelper.TrySelectYesEntry(menu);
@@ -285,4 +284,32 @@ internal static unsafe class CactpotDialogueHelper
             return false;
         }
     }
+}
+
+internal static class CactpotNpcs
+{
+    public const string MiniScope = "MiniCactpot";
+    public const string JumboBrokerScope = "JumboCactpot.Broker";
+    public const string CashierScope = "JumboCactpot.Cashier";
+
+    public const uint MiniBrokerBaseId = 1010445;
+    public const uint JumboBrokerBaseId = 1010446;
+    public const uint CashierBaseId = 1010451;
+}
+
+internal static class CactpotSessionActivity
+{
+    internal static bool IsMiniActive { get; private set; }
+
+    internal static bool IsJumboActive { get; private set; }
+
+    internal static void SyncMini(bool inSaucer, bool shouldPause) =>
+        IsMiniActive = inSaucer && shouldPause;
+
+    internal static void SyncJumbo(bool inSaucer, bool shouldPause) =>
+        IsJumboActive = inSaucer && shouldPause;
+
+    internal static void ResetMini() => IsMiniActive = false;
+
+    internal static void ResetJumbo() => IsJumboActive = false;
 }

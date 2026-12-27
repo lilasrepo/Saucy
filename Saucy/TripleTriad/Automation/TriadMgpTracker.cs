@@ -4,8 +4,6 @@ namespace Saucy.TripleTriad;
 
 internal static unsafe class TriadMgpTracker
 {
-    private const uint MgpItemId = 29;
-
     private static int mgpAtMatchStart = -1;
 
     public static void SnapshotAtMatchStart()
@@ -22,7 +20,6 @@ internal static unsafe class TriadMgpTracker
         mgpAtMatchStart = -1;
     }
 
-    // Match fee is deducted before the board opens; a win adds gross prize MGP on top.
     public static bool TryConsumeWinReward(out int mgp)
     {
         mgp = -1;
@@ -53,6 +50,6 @@ internal static unsafe class TriadMgpTracker
     private static int ReadInventoryMgp()
     {
         var im = InventoryManager.Instance();
-        return im is null ? -1 : im->GetInventoryItemCount(MgpItemId, false, false, false);
+        return im is null ? -1 : (int)im->GetGoldSaucerCoin();
     }
 }

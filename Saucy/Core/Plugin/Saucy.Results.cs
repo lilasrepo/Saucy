@@ -1,4 +1,3 @@
-using Saucy.AirForce;
 using Saucy.Framework;
 using System;
 namespace Saucy;
@@ -22,23 +21,49 @@ public sealed partial class Saucy
         }
     }
 
-    private void CheckAirForceResults(UIStateAirForceResults results)
+    private void CheckMinerResults(UIStateMinerResults results)
     {
-        if (!C.IsModuleEnabled(ModuleNames.AirForceOne) || !AirForceAutomation.ShouldTrackReward)
+        if (GoldSaucerArcadeMachineHelper.IsEnabled(GoldSaucerArcadeMachine.Miner))
         {
-            return;
-        }
+            StatsSessionClock.MarkMinerActive();
+            C.UpdateStats(stats =>
+            {
+                stats.MinerMGP += StatsBonusHelper.ApplyMgpBonus(results.numMGP);
+                stats.MinerGamesPlayed++;
+            });
 
-        StatsSessionClock.MarkAirForceActive();
+            uiReaderGamesResults.SetIsResultsUI(false);
+            C.Save();
+            TryDismissGoldSaucerReward();
+        }
+    }
+
+    private void CheckMachineResults(GoldSaucerArcadeMachine machine, int mgp)
+    {
+        StatsSessionClock.MarkMachineActive(machine);
+        var bonusMgp = StatsBonusHelper.ApplyMgpBonus(mgp);
         C.UpdateStats(stats =>
         {
-            stats.AirForceMGP += StatsBonusHelper.ApplyMgpBonus(results.numMGP);
-            stats.AirForceGamesPlayed++;
+            switch (machine)
+            {
+                case GoldSaucerArcadeMachine.Striker:
+                    stats.StrikerGamesPlayed++;
+                    stats.StrikerMGP += bonusMgp;
+                    break;
+                case GoldSaucerArcadeMachine.Toss:
+                    stats.TossGamesPlayed++;
+                    stats.TossMGP += bonusMgp;
+                    break;
+                case GoldSaucerArcadeMachine.Paw:
+                    stats.PawGamesPlayed++;
+                    stats.PawMGP += bonusMgp;
+                    break;
+            }
         });
 
-        AirForceAutomation.ConsumeRewardTracking();
         uiReaderGamesResults.SetIsResultsUI(false);
         C.Save();
+        TryDismissGoldSaucerReward();
     }
 
     private void CheckCuffResults(UIStateCuffResults obj)
@@ -80,23 +105,24 @@ public sealed partial class Saucy
 
     private static void TryDismissGoldSaucerReward() => GoldSaucerRewardHelper.TryDismiss();
 
-    internal void DisableArcadeModule(string moduleName)
+    internal void DisableArcadeModule(GoldSaucerArcadeMachine machine, bool isFinished)
     {
-        if (moduleName == ModuleNames.CuffACur)
-        {
-            C.SetModuleEnabled(ModuleNames.CuffACur, false);
-            GoldSaucerArcadeRunSession.ClearStopForDutyFinder(GoldSaucerArcadeMachine.Cuff);
-            GoldSaucerArcadeFakeBreak.Clear(GoldSaucerArcadeMachine.Cuff);
-        }
-        else if (moduleName == ModuleNames.OutOnALimb)
-        {
-            C.SetModuleEnabled(ModuleNames.OutOnALimb, false);
-            GoldSaucerArcadeRunSession.ClearStopForDutyFinder(GoldSaucerArcadeMachine.Limb);
-            GoldSaucerArcadeFakeBreak.Clear(GoldSaucerArcadeMachine.Limb);
-        }
-
+        C.SetModuleEnabled(GoldSaucerArcadeMachineHelper.GetModuleName(machine), false);
+        GoldSaucerArcadeRunSession.ClearStopForDutyFinder(machine);
+        GoldSaucerArcadeFakeBreak.Clear(machine);
         C.Save();
 
+        // A run that is only stopped, or an entry of the runner's list, must not log the player out.
+        if (!isFinished || GoldSaucerGateRunner.IsRunning)
+        {
+            return;
+        }
+
+        AnnounceFinishedRun();
+    }
+
+    internal void AnnounceFinishedRun()
+    {
         if (C.PlaySound)
         {
             PlaySound();
@@ -110,6 +136,8 @@ public sealed partial class Saucy
 
     private void CheckResults(UIStateTriadResults obj)
     {
+        _triadCollectionHost?.RecordMatchResult(obj);
+
         if (TriadRunSession.ModuleEnabled)
         {
             StatsSessionClock.MarkTriadActive();
@@ -118,8 +146,8 @@ public sealed partial class Saucy
                 stats.GamesPlayedWithSaucy++;
                 stats.MGPWon += StatsBonusHelper.ApplyMgpBonus(obj.numMGP);
 
-                var npcName = TriadRun.lastGameNpc?.Name ?? "Unknown";
-                if (stats.NPCsPlayed.TryGetValue(npcName, out var plays))
+                var npcName = TriadRun.lastGameNpc?.ClientName ?? "Unknown";
+                if (stats.NPCsPlayed.ContainsKey(npcName))
                 {
                     stats.NPCsPlayed[npcName] += 1;
                 }
@@ -146,14 +174,7 @@ public sealed partial class Saucy
                 if (TriadCardFarmSession.IsModeActive())
                 {
                     TriadCardFarmSession.DetectAndProcessDrops(obj.cardItemId);
-                    // Only count as handled when the drop maps to a farm target;
-                    // duplicates of owned cards fall through to the generic recorder.
                     cardStatsRecorded = TriadCardFarmSession.IsFarmRewardItem(obj.cardItemId);
-                    if (!TriadCardFarmSession.IsComplete() &&
-                        TriadCardFarmSession.ShouldScheduleDropVerification(obj.cardItemId))
-                    {
-                        TriadCardFarmSession.ScheduleDropVerification(obj.cardItemId);
-                    }
                 }
                 else if (TriadRunSession.PlayUntilCardDrops && obj.cardItemId > 0)
                 {
@@ -186,6 +207,7 @@ public sealed partial class Saucy
                 }
             }
 
+            TriadCardTour.OnMatchResult(obj.isWin);
             TriadRematchAutomation.RecordMatchResultIfNeeded();
 
             C.Save();
@@ -205,17 +227,6 @@ public sealed partial class Saucy
             return;
         }
 
-        C.UpdateStats(stats =>
-        {
-            stats.CardsDroppedWithSaucy++;
-            if (stats.CardsWon.TryGetValue((uint)droppedCard.CardId, out var count))
-            {
-                stats.CardsWon[(uint)droppedCard.CardId] = count + 1;
-            }
-            else
-            {
-                stats.CardsWon[(uint)droppedCard.CardId] = 1;
-            }
-        });
+        C.UpdateStats(stats => stats.AddCardDrop((uint)droppedCard.CardId));
     }
 }

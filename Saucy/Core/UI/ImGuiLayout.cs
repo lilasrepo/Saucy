@@ -4,15 +4,13 @@ using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
 using System;
 using System.Numerics;
-using static Saucy.Framework.ImGuiScopes;
 namespace Saucy;
 
 internal static class ImGuiLayout
 {
-    public static void DrawCollapsingSection(string title, ImGuiTreeNodeFlags flags, Action body)
+    public static void DrawCollapsingSection(string title, string id, ImGuiTreeNodeFlags flags, Action body)
     {
-        // porting-note(api12): Dalamud API12 ImRaii has no Header(); CollapsingHeader needs no End-scope.
-        if (!ImGui.CollapsingHeader(title, flags))
+        if (!ImGui.CollapsingHeader($"{title}###{id}", flags))
         {
             return;
         }
@@ -47,13 +45,13 @@ internal static class ImGuiLayout
 
     public static void DrawStatusIconText(FontAwesomeIcon icon, Vector4 color, string text)
     {
-        using (var iconFont = ImRaii.PushFont(UiBuilder.IconFont))
+        using (ImRaii.PushFont(UiBuilder.IconFont))
         {
             ImGui.TextColored(color, icon.ToIconString());
         }
 
         ImGui.SameLine();
-        ImGui.TextColored(color, text);
+        ImGui.TextColored(SaucyTheme.TextMutedColor, text);
     }
 
     public static PlainTextLinkScope PlainTextLink(Vector4? textColor = null) => new(textColor);
@@ -71,6 +69,21 @@ internal static class ImGuiLayout
             _headerActive.Dispose();
             _headerHovered.Dispose();
             _header.Dispose();
+        }
+    }
+
+    public static WindowScope Window(string name, ImGuiWindowFlags flags) => new(name, flags);
+
+    public readonly struct WindowScope(string name, ImGuiWindowFlags flags) : IDisposable
+    {
+        public bool Success { get; } = ImGui.Begin(name, flags);
+
+        public void Dispose()
+        {
+            if (Success)
+            {
+                ImGui.End();
+            }
         }
     }
 

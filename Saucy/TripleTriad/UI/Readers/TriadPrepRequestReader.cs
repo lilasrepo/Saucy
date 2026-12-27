@@ -1,4 +1,5 @@
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace Saucy.TripleTriad.UI;
 
@@ -8,11 +9,10 @@ internal static unsafe class TriadPrepRequestReader
     private const int RulesGroupAIndex = 6;
     private const int RulesGroupBIndex = 7;
     private const int NpcNameIndex = 8;
+    private const int TournamentAtkValueIndex = 2;
 
     public const int RegionalRuleSlot0 = 0;
     public const int RegionalRuleSlot1 = 1;
-    public const int MatchRuleSlot0 = 2;
-    public const int MatchRuleSlot1 = 3;
 
     public static void Read(AddonRequest* addon, UIStateTriadPrep state)
     {
@@ -20,15 +20,46 @@ internal static unsafe class TriadPrepRequestReader
         state.npc = string.Empty;
 
         var baseNode = &addon->AtkUnitBase;
+        state.isTournament = baseNode->AtkValuesCount > TournamentAtkValueIndex &&
+                             baseNode->AtkValues[TournamentAtkValueIndex] is { Type: AtkValueType.Bool, Byte: not 0 };
         var nodeArrL0 = GUINodeUtils.GetImmediateChildNodes(baseNode->RootNode);
         if (nodeArrL0 is { Length: >= MinRootChildCount })
         {
             ReadLayout(nodeArrL0, state);
         }
 
-        if (string.IsNullOrWhiteSpace(state.npc))
+        if (TriadTargetNpc.FromActiveMatch() is { } eventNpc)
         {
-            state.npc = TryFindNpcName(baseNode) ?? string.Empty;
+            state.npc = eventNpc.Name;
+        }
+
+        ReadClientRules(state);
+    }
+
+    private const int AgentRuleTableIndexA = 448;
+    private const int AgentRuleIdC = 450;
+    private const int AgentRuleTable = 472;
+
+    // Regional rules are indexes into the agent's sorted rule table, the NPC's rules are row ids.
+    private static void ReadClientRules(UIStateTriadPrep state)
+    {
+        var agent = (byte*)AgentModule.Instance()->GetAgentByInternalId((AgentId)174);
+        if (agent == null)
+        {
+            return;
+        }
+
+        uint[] rowIds =
+        [
+            agent[AgentRuleTable + 2 * agent[AgentRuleTableIndexA]],
+            agent[AgentRuleTable + 2 * agent[AgentRuleTableIndexA + 1]],
+            agent[AgentRuleIdC],
+            agent[AgentRuleIdC + 1]
+        ];
+
+        for (var idx = 0; idx < rowIds.Length; idx++)
+        {
+            state.rules[idx] = GameDataLoader.FindRuleByRowId(rowIds[idx])?.GetCodeName() ?? string.Empty;
         }
     }
 
@@ -56,62 +87,5 @@ internal static unsafe class TriadPrepRequestReader
 
         var nodeNpc = GUINodeUtils.PickNode(nodeArrL0, NpcNameIndex, nodeArrL0.Length);
         state.npc = GUINodeUtils.GetNodeText(GUINodeUtils.GetChildNode(nodeNpc)) ?? "";
-    }
-
-    private static string? TryFindNpcName(AtkUnitBase* baseNode)
-    {
-        var parseCtx = new GameUIParser();
-
-        for (var i = 0; i < baseNode->UldManager.NodeListCount; i++)
-        {
-            if (TryParseNpcLabel(parseCtx, GUINodeUtils.GetNodeText(baseNode->UldManager.NodeList[i]), out var npcName))
-            {
-                return npcName;
-            }
-        }
-
-        foreach (var node in GUINodeUtils.GetAllChildNodes(baseNode->RootNode) ?? [])
-        {
-            if (node is null)
-            {
-                continue;
-            }
-
-            if (TryParseNpcLabel(parseCtx, GUINodeUtils.GetNodeText(node), out var npcName))
-            {
-                return npcName;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool TryParseNpcLabel(GameUIParser parseCtx, string? text, out string? npcName)
-    {
-        npcName = null;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return false;
-        }
-
-        text = text.Trim();
-        if (text.Length < 3)
-        {
-            return false;
-        }
-
-        if (int.TryParse(text, out var _) || parseCtx.ParseModifier(text, false) != null)
-        {
-            return false;
-        }
-
-        if (parseCtx.ParseNpc(text, false) != null ||
-            parseCtx.ParseNpcNameStart(text, false) != null)
-        {
-            npcName = text;
-            return true;
-        }
-
-        return false;
     }
 }

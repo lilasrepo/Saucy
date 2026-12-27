@@ -2,152 +2,293 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
+using Saucy.Resources.Core;
+using Saucy.Resources.Games;
+using Saucy.Resources.Triad;
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 namespace Saucy.TripleTriad;
 
 internal static class TriadSettingsUi
 {
     private static int DraftMatchCount = 1;
 
-    public static void Draw()
+    public static void SetEnabled(bool enabled)
+    {
+        if (enabled && !TriadBattleHall.IsMatchedTerritory(Svc.ClientState.TerritoryType) &&
+            !TriadUiState.IsAutomationFlowActive() && !TriadNpcProximity.IsRelevantTriadNpcNearby())
+        {
+            DuoLog.Warning(TriadNpcProximity.DescribeNoNpcNearby());
+            return;
+        }
+
+        if (!enabled)
+        {
+            TriadCardTour.Stop();
+            TriadBattlehallCup.Stop();
+        }
+
+        TriadRunSession.ModuleEnabled = enabled;
+        if (enabled)
+        {
+            GoldSaucerArcadeMachineHelper.DisableConflictingModules();
+            TriadRunSession.BeginAutomationSession();
+            TriadCardFarmSession.SyncDisplay(TriadRunTarget.Resolve());
+            TriadAutomator.RunModule();
+        }
+        else
+        {
+            TriadCardFarmSession.DeactivateSession(clearProgress: true);
+        }
+    }
+
+    public static void DrawPlay()
     {
         DraftMatchCount = Math.Max(1, C.TriadMatchCount);
-        var runTargetNpc = TriadRunTarget.Resolve();
 
-        var enabled = TriadRunSession.ModuleEnabled;
-        if (ImGui.Checkbox(TcLoc.L("Enable"), ref enabled))
+        SaucyTheme.DrawSection(TriadStrings.RunMode, null, DrawRunModeBody);
+        SaucyTheme.DrawSection(GamesStrings.CardTour, null, DrawCardTourBody);
+        SaucyTheme.DrawSection(GamesStrings.OpenTournament, null, DrawTournamentBody);
+        SaucyTheme.DrawSection(GamesStrings.BattlehallCup, null, DrawBattlehallCupBody);
+        SaucyTheme.DrawSection(GamesStrings.Options, null, DrawOptionsBody);
+        SaucyTheme.DrawSection(TriadStrings.Notifications, null, DrawNotificationsBody);
+        SaucyTheme.DrawSection(TriadStrings.Dependencies, TriadStrings.OptionalIntegrations, DrawDependencies);
+    }
+
+    public static void DrawDeck()
+    {
+        SaucyTheme.DrawSection(TriadStrings.Deck, null, DrawDeckBody);
+        SaucyTheme.DrawSection(CoreStrings.Cache, null, TriadCacheSettingsUi.Draw);
+    }
+
+    private static void DrawTournamentBody()
+    {
+        ImGui.TextWrapped(GamesStrings.TournamentsNonstopHelp);
+        var isRunning = GoldSaucerGateRunner.PlaysTournamentsOnly;
+        ImGui.TextDisabled(isRunning ? GoldSaucerGateRunner.Status : TriadOpenTournament.SignUpStatus);
+        if (!SaucyWidgets.RunButton(isRunning ? GamesStrings.Stop : GamesStrings.PlayTournaments, isRunning))
         {
-            if (enabled && !TriadNpcProximity.IsRelevantTriadNpcNearby())
+            return;
+        }
+
+        if (isRunning)
+        {
+            GoldSaucerGateRunner.Stop();
+        }
+        else
+        {
+            GoldSaucerGateRunner.Start(onlyTournaments: true);
+        }
+    }
+
+    private static void DrawCardTourBody()
+    {
+        ImGui.TextWrapped(GamesStrings.CardTourHelp);
+        var isRunning = TriadCardTour.IsRunning;
+        if (isRunning)
+        {
+            ImGui.TextDisabled(TriadCardTour.Status);
+            ImGui.TextDisabled(TriadCardTour.Progress);
+        }
+
+        var limit = C.TriadCardTourMatchLimit;
+        if (Widgets.NumberRow(GamesStrings.MatchesPerNPCWithoutANewCard, ref limit, TriadCardTour.MinMatchLimit, TriadCardTour.MaxMatchLimit))
+        {
+            C.TriadCardTourMatchLimit = limit;
+            C.Save();
+        }
+
+        if (!SaucyWidgets.RunButton($"{(isRunning ? GamesStrings.Stop : GamesStrings.StartTheTour)}###CardTour", isRunning))
+        {
+            return;
+        }
+
+        if (isRunning)
+        {
+            TriadCardTour.Stop();
+        }
+        else
+        {
+            TriadCardTour.Start();
+        }
+    }
+
+    private static void DrawBattlehallCupBody()
+    {
+        ImGui.TextWrapped(GamesStrings.BattlehallCupHelp);
+        var isRunning = TriadBattlehallCup.IsRunning;
+        if (isRunning)
+        {
+            ImGui.TextDisabled(TriadBattlehallCup.Status);
+            ImGui.TextDisabled(TriadBattlehallCup.Progress);
+        }
+
+        var playNpcs = C.TriadCupPlayNpcs;
+        if (Widgets.SwitchRow(GamesStrings.PlayNPCsWhileWaiting, ref playNpcs, GamesStrings.PlayNPCsWhileWaitingHelp))
+        {
+            C.TriadCupPlayNpcs = playNpcs;
+            C.Save();
+        }
+
+        if (SaucyWidgets.RunButton($"{(isRunning ? GamesStrings.Stop : GamesStrings.PlayTheCup)}###BattlehallCup", isRunning))
+        {
+            if (isRunning)
             {
-                var npcName = TriadNpcProximity.ResolveTriadNpcForProximityCheck()?.Name;
-                DuoLog.Warning(string.IsNullOrEmpty(npcName)
-                    ? "No Triple Triad NPC nearby. Move closer to the NPC you want to play."
-                    : $"No Triple Triad NPC nearby ({npcName}). Move closer to the NPC you want to play.");
+                TriadBattlehallCup.Stop();
             }
             else
             {
-                TriadRunSession.ModuleEnabled = enabled;
-                if (enabled)
-                {
-                    CommitDraftMatchCount();
-                    GoldSaucerArcadeMachineHelper.DisableConflictingModules();
-                    TriadRunSession.BeginAutomationSession();
-                    TriadCardFarmSession.SyncDisplay(runTargetNpc);
-                    TriadAutomator.RunModule();
-                }
-                else
-                {
-                    TriadCardFarmSession.DeactivateSession(clearProgress: true);
-                }
+                TriadBattlehallCup.Start();
             }
         }
 
-        ImGui.SameLine();
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Accepts match invites, selects a deck, and plays through rematches. Turn on before or during match prep."));
+        if (isRunning)
+        {
+            return;
+        }
 
+        ImGui.SameLine();
+        if (SaucyWidgets.RunButton($"{(TriadCupPrize.IsRunning ? GamesStrings.Stop : GamesStrings.CollectThePrize)}###CupPrize", TriadCupPrize.IsRunning))
+        {
+            if (TriadCupPrize.IsRunning)
+            {
+                TriadCupPrize.Stop();
+            }
+            else
+            {
+                TriadCupPrize.Start();
+            }
+        }
+    }
+
+    private static void DrawOptionsBody()
+    {
         var autoOpen = C.OpenAutomatically;
-        if (ImGui.Checkbox(TcLoc.L("Open window when challenging an NPC"), ref autoOpen))
+        if (Widgets.CheckRow(TriadStrings.OpenWindowWhenChallengingAnNPC, ref autoOpen))
         {
             C.OpenAutomatically = autoOpen;
             C.Save();
         }
 
         var collectionUi = C.CollectionUiEnabled;
-        if (ImGui.Checkbox(TcLoc.L("Gold Saucer card search panels"), ref collectionUi))
+        if (Widgets.CheckRow(TriadStrings.GoldSaucerCardSearchPanels, ref collectionUi, TriadStrings.ShowsASearchableCardListBesideTheGoldSaucerCardUIIncludingEd))
         {
             C.CollectionUiEnabled = collectionUi;
             C.Save();
         }
 
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Shows a searchable card list beside the Gold Saucer card UI, including Edit Deck (TriadBuddy-style [No.1] ordering). " +
-            "Also shows NPC search on the main card collection screen."));
+        var autoRegister = C.AutoRegisterTriadCards;
+        if (Widgets.SwitchRow(TriadStrings.RegisterWonCardsAutomatically, ref autoRegister, TriadStrings.RegisterWonCardsAutomaticallyHelp))
+        {
+            C.AutoRegisterTriadCards = autoRegister;
+            C.Save();
+        }
 
-        ImGui.Dummy(new(0, 4));
+        var sellSpare = C.SellSpareTriadCards;
+        if (Widgets.SwitchRow(TriadStrings.OpenCardPacksAndSellSpareCards, ref sellSpare, TriadStrings.OpenCardPacksAndSellSpareCardsHelp))
+        {
+            C.SellSpareTriadCards = sellSpare;
+            C.Save();
+        }
 
-        SaucyTheme.DrawCard(TcLoc.T("Deck"), null, DrawDeckBody);
-        SaucyTheme.DrawCard(TcLoc.T("Run mode"), null, DrawRunModeBody);
-        SaucyTheme.DrawCard(TcLoc.T("Travel"), TcLoc.T("Map navigation"), TriadTravelMountUi.Draw);
-        SaucyTheme.DrawCard(TcLoc.T("Notifications"), null, DrawNotificationsBody);
-        SaucyTheme.DrawCard(TcLoc.T("Dependencies"), TcLoc.T("Optional integrations"), TriadDependenciesUi.Draw);
+        if (sellSpare)
+        {
+            using var indent = ImRaii.PushIndent();
+            using var disabled = ImRaii.Disabled(TriadSpareCards.IsRunning);
+            if (ImGui.Button(TriadStrings.SellSpareCardsNow))
+            {
+                TriadSpareCards.StartFromButton();
+            }
+        }
+    }
+
+    private static void SetDeckSource(int from, int to)
+    {
+        C.UseCachedOptimizedDeckIfAvailable = to == 1;
+        C.AlwaysBuildOptimizedDeck = to == 2;
+        if (to == 2 || (from == 1 && to == 0))
+        {
+            TriadRun.ResetDeckOptimizerState();
+        }
+        else if (!TriadCardFarmSession.IsModeActive())
+        {
+            TriadRun.CancelDeckOptimizerJob(userCancelled: true);
+        }
+
+        C.Save();
     }
 
     private static void DrawDeckOptimizerSettings()
     {
         using var indent = ImRaii.PushIndent();
         var showOptimizerChatSpam = C.ShowOptimizerChatSpam;
-        if (ImGui.Checkbox(TcLoc.L("Show deck automation messages in chat"), ref showOptimizerChatSpam))
+        if (Widgets.CheckRow(TriadStrings.ShowDeckAutomationMessagesInChat, ref showOptimizerChatSpam, TriadStrings.ShowsSaucyDeckOptimizerDeckSelectionAndProfileWriteMessagesI))
         {
             C.ShowOptimizerChatSpam = showOptimizerChatSpam;
             C.Save();
         }
 
-        ImGui.SameLine();
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Shows [Saucy] deck optimizer, deck selection, and profile-write messages in chat. " +
-            "Does not hide the game's own lines (e.g. \"in play for the next match\")."));
+        DrawDeckOptimizerMaxThreads();
+        DrawDeckOptimizerTimeout();
 
-        DrawDeckOptimizerMaxThreadsSlider();
-        DrawDeckOptimizerTimeoutSlider();
+        var skipBeatenOrCompleted = C.SkipOptimizedDeckForBeatenOrCompletedNpcs;
+        if (Widgets.CheckRow(TriadStrings.SkipBeatenOrCompletedNPCs, ref skipBeatenOrCompleted, TriadStrings.DonTStartABackgroundDeckBuildWhenYouTargetAnNPCYouVeAlreadyB))
+        {
+            C.SkipOptimizedDeckForBeatenOrCompletedNpcs = skipBeatenOrCompleted;
+            C.Save();
+        }
 
-        TriadDeckOptimizerStatusUi.DrawInline();
+        var pauseForQuestionable = C.PauseOptimizedDeckBuildWhileQuestionable;
+        if (Widgets.CheckRow(TriadStrings.PauseWhileQuestionableIsRunning, ref pauseForQuestionable, TriadStrings.PausesBackgroundDeckBuildsWhileQuestionableQstIsQuestingMatc))
+        {
+            C.PauseOptimizedDeckBuildWhileQuestionable = pauseForQuestionable;
+            C.Save();
+        }
+
+        DrawDeckOptimizerStatus();
     }
 
-    private static void DrawDeckOptimizerMaxThreadsSlider()
+    private static void DrawDeckOptimizerMaxThreads()
     {
         var threads = Configuration.ClampDeckOptimizerMaxThreads(C.DeckOptimizerMaxThreads);
         var maxCores = Environment.ProcessorCount;
-        ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
-        if (ImGui.SliderInt(TcLoc.L("Optimizer threads (0 = all)"), ref threads, 0, maxCores, threads == 0 ? "All" : "%d"))
+        var help = TriadStrings.ParallelThreadsWhileBuildingAnOptimizedDeck0AllCores + "\n\n" +
+                   Loc.Format(TriadStrings.UsesXOfXLogicalCoresForParallelDeckTests, SaucyParallelism.DeckOptimizerThreads, maxCores) +
+                   (SaucyParallelism.IsWineHost
+                       ? "\n\n" + TriadStrings.LinuxWineXLCoreSteamDeckDeckBuildsAreCappedToHalfYourLogical
+                       : "");
+        if (Widgets.NumberRow(TriadStrings.OptimizerThreads0All, ref threads, 0, maxCores,
+                format: threads == 0 ? Loc.Printf(TriadStrings.All) : "%d", help: help))
         {
             C.DeckOptimizerMaxThreads = Configuration.ClampDeckOptimizerMaxThreads(threads);
             C.Save();
         }
-
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip(
-                TcLoc.T($"Uses {SaucyParallelism.DeckOptimizerThreads} of {maxCores} logical cores for parallel deck tests."));
-        }
-
-        ImGui.SameLine();
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Parallel threads while building an optimized deck (0 = all cores).") +
-            (SaucyParallelism.IsWineHost
-                ? "\n\nLinux / Wine (XLCore, Steam Deck): deck builds are capped to half your logical cores no matter what you pick here. Using every core for parallel deck builds can hard-crash the game under Wine."
-                : ""));
     }
 
-    private static void DrawDeckOptimizerTimeoutSlider()
+    private static void DrawDeckOptimizerTimeout()
     {
         var timeout = Math.Clamp(C.DeckOptimizerTimeoutMinutes, 1, 15);
-        ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
-        if (ImGui.SliderInt(TcLoc.L("Optimizer timeout (min)"), ref timeout, 1, 15, "%d min"))
+        if (Widgets.NumberRow(TriadStrings.OptimizerTimeoutMin, ref timeout, 1, 15,
+                help: TriadStrings.CancelsABackgroundDeckBuildAfterThisLongIfTheBuildIsNotFinis))
         {
-            C.DeckOptimizerTimeoutMinutes = Math.Clamp(timeout, 1, 15);
+            C.DeckOptimizerTimeoutMinutes = timeout;
             C.Save();
         }
-
-        ImGui.SameLine();
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Cancels a background deck build after this long. If the build is not finished by deck select, Saucy falls back to your best profile deck. " +
-            "Map navigation waits until a deck is ready."));
     }
 
     private static void DrawDeckBody()
     {
         if (TriadRun.profileGS?.GetPlayerDecks() is not { } profileDecks || profileDecks.Count() == 0)
         {
-            ImGui.TextWrapped(TcLoc.T("Challenge an NPC once to load your profile decks here."));
+            ImGui.TextWrapped(TriadStrings.ChallengeAnNPCOnceToLoadYourProfileDecksHere);
             return;
         }
 
         var useAutoDeck = C.UseSimmedDeck;
-        if (ImGui.Checkbox(TcLoc.L("Auto-pick best deck"), ref useAutoDeck))
+        if (Widgets.SwitchRow(TriadStrings.AutoPickBestDeck, ref useAutoDeck, TriadStrings.PicksADeckAtDeckSelectDefaultHighestOpeningWinAmongYourProfi))
         {
             C.UseSimmedDeck = useAutoDeck;
             C.Save();
@@ -164,14 +305,9 @@ internal static class TriadSettingsUi
             var autoPickSummary = TriadRun.GetAutoPickDeckSummary(autoPickNpc);
             if (!string.IsNullOrEmpty(autoPickSummary))
             {
-                ImGui.SameLine();
                 ImGui.TextDisabled(autoPickSummary);
             }
         }
-
-        ImGui.SameLine();
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Picks a deck at deck select. Default: highest opening win % among your profile decks."));
 
         if (C.UseSimmedDeck)
         {
@@ -193,58 +329,20 @@ internal static class TriadSettingsUi
                 C.Save();
             }
 
-            var useCachedDeck = C.UseCachedOptimizedDeckIfAvailable;
-            if (ImGui.Checkbox(TcLoc.L("Use cached deck if available"), ref useCachedDeck))
+            var deckSource = C.AlwaysBuildOptimizedDeck ? 2 : C.UseCachedOptimizedDeckIfAvailable ? 1 : 0;
+            DrawDeckSource(TriadStrings.ProfileDecksOnly, 0, null);
+            DrawDeckSource(TriadStrings.UseCachedDeckIfAvailable, 1, TriadStrings.AtMatchPrepLoadsAMatchingCachedDeckIntoProfileSlot5WhenOneEx);
+            DrawDeckSource(TriadStrings.BuildOptimizedDeck, 2,
+                Loc.Format(TriadStrings.AtMatchPrepBuildsADeckFromYourOwnedCardsWhenNoValidCacheOrEx,
+                    TriadOptimizedDeckCacheStore.RebuildAfterNewCardCount));
+
+            void DrawDeckSource(string label, int source, string? help)
             {
-                if (useCachedDeck)
+                if (Widgets.Radio(label, deckSource == source, help) && deckSource != source)
                 {
-                    C.UseCachedOptimizedDeckIfAvailable = true;
-                    C.AlwaysBuildOptimizedDeck = false;
-                    if (!TriadCardFarmSession.IsModeActive())
-                    {
-                        TriadRun.CancelDeckOptimizerJob(userCancelled: true);
-                    }
+                    SetDeckSource(deckSource, source);
                 }
-                else
-                {
-                    C.UseCachedOptimizedDeckIfAvailable = false;
-                    TriadRun.ResetDeckOptimizerState();
-                }
-
-                C.Save();
             }
-
-            ImGui.SameLine();
-            ImGuiComponents.HelpMarker(
-                TcLoc.T("At match prep, loads a matching cached deck into profile slot 5 when one exists for this NPC and rules. " +
-                "Auto-pick still sims your profile decks and picks the highest opening win %. Cannot be combined with Build optimized deck."));
-
-            var alwaysBuild = C.AlwaysBuildOptimizedDeck;
-            if (ImGui.Checkbox(TcLoc.L("Build optimized deck"), ref alwaysBuild))
-            {
-                if (alwaysBuild)
-                {
-                    C.AlwaysBuildOptimizedDeck = true;
-                    C.UseCachedOptimizedDeckIfAvailable = false;
-                    TriadRun.ResetDeckOptimizerState();
-                }
-                else
-                {
-                    C.AlwaysBuildOptimizedDeck = false;
-                    if (!TriadCardFarmSession.IsModeActive())
-                    {
-                        TriadRun.CancelDeckOptimizerJob(userCancelled: true);
-                    }
-                }
-
-                C.Save();
-            }
-
-            ImGui.SameLine();
-            ImGuiComponents.HelpMarker(
-                TcLoc.T($"At match prep, builds a deck from your owned cards when no valid cache or existing \"NPC (Saucy)\" profile deck fits this NPC and rules. " +
-                $"Rebuilds if you have gained {TriadOptimizedDeckCacheStore.RebuildAfterNewCardCount} or more new cards since the last build for that NPC. " +
-                $"Saves to profile slot 5 and selects it. Cannot be combined with Use cached deck."));
 
             if (C.AlwaysBuildOptimizedDeck)
             {
@@ -261,11 +359,11 @@ internal static class TriadSettingsUi
 
             if (TriadRun.IsPreviewEvalPendingForNpc(targetedNpc))
             {
-                ImGui.TextDisabled(TcLoc.T($"Target NPC: {targetedNpc.Name} (calculating win %…)"));
+                ImGui.TextDisabled(Loc.Format(TriadStrings.TargetNPCXCalculatingWin, targetedNpc.Name));
             }
             else
             {
-                ImGui.TextDisabled(TcLoc.T($"Target NPC: {targetedNpc.Name}"));
+                ImGui.TextDisabled(Loc.Format(TriadStrings.TargetNPCX, targetedNpc.Name));
             }
 
             ImGui.Spacing();
@@ -273,10 +371,10 @@ internal static class TriadSettingsUi
 
         var selectedDeck = C.SelectedDeckIndex;
         var decks = TriadRun.profileGS.GetPlayerDecks()!;
-        var previewName = "(none)";
+        var previewName = TriadStrings.None;
         if (selectedDeck == Configuration.GameRecommendedDeckIndex)
         {
-            previewName = "Game recommended";
+            previewName = TriadStrings.GameRecommended;
         }
         else if (selectedDeck >= 0 && selectedDeck < decks.Count() && decks[selectedDeck] != null)
         {
@@ -285,25 +383,22 @@ internal static class TriadSettingsUi
             previewName = TriadDeckEvalDisplay.FormatDeckNameWithWinChance(rawName, previewData);
             if (string.IsNullOrEmpty(previewName))
             {
-                previewName = "(none)";
+                previewName = TriadStrings.None;
             }
         }
 
-        ImGui.TextUnformatted(TcLoc.T("Select deck"));
-        ImGui.SameLine();
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Game recommended uses FFXIV's built-in deck suggestion for the current match (not Saucy sims)."));
+        ImGui.TextUnformatted(TriadStrings.SelectDeck);
         ImGui.SetNextItemWidth(300f * ImGuiHelpers.GlobalScale);
         using var deckCombo = ImRaii.Combo("##SaucyDeckSelect", previewName);
         if (deckCombo)
         {
-            if (ImGui.Selectable(TcLoc.L("(none)##ClearDeckSelection"), selectedDeck == -1))
+            if (ImGui.Selectable(TriadStrings.None + "###SaucyClearDeckSelection", selectedDeck == -1))
             {
                 C.SelectedDeckIndex = -1;
                 C.Save();
             }
 
-            if (ImGui.Selectable(TcLoc.L("Game recommended##GameRecommendedDeck"),
+            if (ImGui.Selectable(TriadStrings.GameRecommended + "###SaucyGameRecommendedDeck",
                 selectedDeck == Configuration.GameRecommendedDeckIndex))
             {
                 C.SelectedDeckIndex = Configuration.GameRecommendedDeckIndex;
@@ -329,10 +424,10 @@ internal static class TriadSettingsUi
     private static void DrawRunModeBody()
     {
         ImGui.TextWrapped(
-            TcLoc.T("Choose when Saucy stops playing. On plugin load no option is selected and Saucy rematches until automation is disabled."));
+            TriadStrings.ChooseWhenSaucyStopsPlayingOnPluginLoadNoOptionIsSelectedAnd);
         ImGui.Dummy(new(0, 4));
 
-        if (ImGui.RadioButton(TcLoc.L("Fixed match count"), TriadRunSession.PlayXTimes))
+        if (Widgets.Radio(TriadStrings.FixedMatchCount, TriadRunSession.PlayXTimes))
         {
             CommitDraftMatchCount();
             TriadRunSession.ApplyRunMode(TriadRunMode.PlayXTimes, matchCount: DraftMatchCount);
@@ -341,38 +436,39 @@ internal static class TriadSettingsUi
         if (TriadRunSession.PlayXTimes)
         {
             using var subIndent = ImRaii.PushIndent();
-            ImGui.Text(TcLoc.T("How many times:"));
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(GoldSaucerRunSettingsUi.CompactCountInputWidth * ImGuiHelpers.GlobalScale);
-            var count = Math.Max(1, C.TriadMatchCount);
-            if (ImGui.InputInt("###TriadMatchCount", ref count) ||
-                ImGui.IsItemDeactivatedAfterEdit())
-            {
-                ApplyMatchCount(count);
-            }
+            DrawMatchCount();
 
-            DraftMatchCount = Math.Max(1, count);
+            var winsOnly = C.TriadWinsOnly;
+            if (Widgets.CheckRow(GamesStrings.CountWinsOnly, ref winsOnly))
+            {
+                C.TriadWinsOnly = winsOnly;
+                C.Save();
+            }
 
             var remaining = TriadRunSession.ModuleEnabled
                 ? Math.Max(0, TriadRunSession.NumberOfTimes)
                 : Math.Max(1, C.TriadMatchCount);
-            ImGui.TextDisabled(TcLoc.T($"Matches left this session: {remaining}"));
+            ImGui.TextDisabled(Loc.Format(C.TriadWinsOnly ? GamesStrings.WinsLeftThisSessionX : TriadStrings.MatchesLeftThisSessionX, remaining));
         }
 
-        if (ImGui.RadioButton(TcLoc.L("Stop after first card drop"), TriadRunSession.PlayUntilCardDrops))
+        if (Widgets.Radio(TriadStrings.StopAfterFirstCardDrop, TriadRunSession.PlayUntilCardDrops))
         {
             TriadRunSession.ApplyRunMode(TriadRunMode.PlayUntilAnyCard);
         }
 
-        if (ImGui.RadioButton(TcLoc.L("Farm all NPC cards once"), TriadRunSession.PlayUntilAllCardsDropOnce))
+        if (Widgets.Radio(TriadStrings.FarmAllNPCCardsOnce, TriadRunSession.PlayUntilAllCardsDropOnce))
         {
             TriadRunSession.ApplyRunMode(TriadRunMode.PlayUntilAllCards, TriadRunTarget.Resolve());
         }
 
         if (TriadRunSession.NoRunModeSelected)
         {
-            ImGui.TextDisabled(TcLoc.T("No stop condition — runs until automation is disabled."));
-            ImGui.TextDisabled(TcLoc.T("Stops rematching while Duty Finder is ready."));
+            if (!C.TriadMgpStop.Enabled)
+            {
+                ImGui.TextDisabled(TriadStrings.NoStopConditionRunsUntilAutomationIsDisabled);
+            }
+
+            ImGui.TextDisabled(TriadStrings.StopsRematchingWhileDutyFinderIsReady);
         }
 
         if (TriadRunSession.PlayUntilAllCardsDropOnce)
@@ -385,23 +481,23 @@ internal static class TriadSettingsUi
 
             if (runTargetNpc != null)
             {
-                ImGui.TextDisabled(TcLoc.T($"NPC: {TriadNpcDB.Get().FindByID(runTargetNpc.npcId).Name}"));
+                ImGui.TextDisabled(Loc.Format(TriadStrings.NPCX2, TriadNpcDB.Get().FindByID(runTargetNpc.npcId)!.Name));
                 if (onMatchRegistration)
                 {
-                    ImGui.TextDisabled(TcLoc.T("(match registration open)"));
+                    ImGui.TextDisabled(TriadStrings.MatchRegistrationOpen);
                 }
             }
             else if (onMatchRegistration)
             {
-                ImGui.TextDisabled(TcLoc.T("NPC: reading match registration…"));
+                ImGui.TextDisabled(TriadStrings.NPCReadingMatchRegistration);
             }
             else
             {
-                ImGui.TextDisabled(TcLoc.T("NPC: open match registration to list missing cards."));
+                ImGui.TextDisabled(TriadStrings.NPCOpenMatchRegistrationToListMissingCards);
             }
 
             var onlyUnobtained = C.OnlyUnobtainedCards;
-            if (ImGui.Checkbox(TcLoc.L("Missing cards only"), ref onlyUnobtained))
+            if (Widgets.CheckRow(TriadStrings.MissingCardsOnly, ref onlyUnobtained))
             {
                 C.OnlyUnobtainedCards = onlyUnobtained;
                 C.Save();
@@ -420,24 +516,44 @@ internal static class TriadSettingsUi
             {
                 var cardInfo = GameCardDB.Get().FindById((int)entry.Key);
                 var cardName = cardInfo != null
-                    ? TriadCardDB.Get().FindById(cardInfo.CardId)?.Name ?? $"Card #{entry.Key}"
-                    : $"Card #{entry.Key}";
+                    ? TriadCardDB.Get().FindById(cardInfo.CardId)?.Name ?? Loc.Format(TriadStrings.CardX, entry.Key)
+                    : Loc.Format(TriadStrings.CardX, entry.Key);
                 ImGui.Text($"\u2022 {cardName} \u2014 {entry.Value}/1");
             }
 
             if (onlyUnobtained && runTargetNpc != null &&
                 !TriadCardFarmSession.HasUnobtainedNpcRewards(runTargetNpc))
             {
-                SaucyTheme.TextErrorWrapped(TcLoc.T("You already have every card from this NPC. Uncheck \"Missing cards only\" or choose a different NPC."));
+                SaucyTheme.TextWarningWrapped(TriadStrings.YouAlreadyHaveEveryCardFromThisNPCUncheckMissingCardsOnlyOrC);
             }
             else if (onlyUnobtained && TriadCardFarmSession.TempCardsWonList.Count == 0)
             {
-                SaucyTheme.TextErrorWrapped(TcLoc.T("Start a match with an NPC to see which cards are still missing."));
+                SaucyTheme.TextDisabledWrapped(TriadStrings.StartAMatchWithAnNPCToSeeWhichCardsAreStillMissing);
             }
+        }
+
+        ImGui.Dummy(new(0, 4));
+        GoldSaucerRunSettingsUi.DrawMgpStop(C.TriadMgpStop, "SaucyTriad");
+        var logOutAfterRun = C.LogOutAfterTriadRun;
+        if (Widgets.SwitchRow(TriadStrings.LogOutWhenRunCompletes, ref logOutAfterRun))
+        {
+            C.LogOutAfterTriadRun = logOutAfterRun;
+            C.Save();
         }
     }
 
-    private static void CommitDraftMatchCount()
+    public static void DrawMatchCount()
+    {
+        var count = Math.Max(1, C.TriadMatchCount);
+        if (Widgets.NumberRow(TriadStrings.HowManyTimes, ref count, 1, GoldSaucerRunSettingsUi.MaxCount))
+        {
+            ApplyMatchCount(count);
+        }
+
+        DraftMatchCount = count;
+    }
+
+    public static void CommitDraftMatchCount()
     {
         if (!TriadRunSession.PlayXTimes)
         {
@@ -451,18 +567,8 @@ internal static class TriadSettingsUi
 
     private static void DrawNotificationsBody()
     {
-        var logOutAfterRun = C.LogOutAfterTriadRun;
-        if (ImGui.Checkbox(TcLoc.L("Log out when run completes"), ref logOutAfterRun))
-        {
-            C.LogOutAfterTriadRun = logOutAfterRun;
-            C.Save();
-        }
-        ImGui.SameLine();
-        ImGuiComponents.HelpMarker(
-            TcLoc.T("Logs out of the game when a run finishes: fixed match count reaches zero, card drop mode triggers, or card farm completes."));
-
         var playSound = C.PlaySound;
-        if (ImGui.Checkbox(TcLoc.L("Play sound when run completes"), ref playSound))
+        if (Widgets.CheckRow(TriadStrings.PlaySoundWhenRunCompletes, ref playSound))
         {
             C.PlaySound = playSound;
             C.Save();
@@ -475,7 +581,7 @@ internal static class TriadSettingsUi
         }
     }
 
-    private static void DrawSoundPicker()
+    internal static void DrawSoundPicker()
     {
         ImGui.SetNextItemWidth(140f * ImGuiHelpers.GlobalScale);
         using var soundCombo = ImRaii.Combo("###SelectSound", C.SelectedSound);
@@ -502,7 +608,7 @@ internal static class TriadSettingsUi
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(TcLoc.T("Open sound folder — drop MP3s here to add your own."));
+            ImGui.SetTooltip(TriadStrings.OpenSoundFolderDropMP3sHereToAddYourOwn);
         }
     }
 
@@ -510,7 +616,7 @@ internal static class TriadSettingsUi
     {
         if (string.IsNullOrWhiteSpace(deckName))
         {
-            deckName = $"Deck {deckId + 1}";
+            deckName = Loc.Format(TriadStrings.DeckX, deckId + 1);
         }
 
         if (targetNpc == null)
@@ -519,5 +625,52 @@ internal static class TriadSettingsUi
         }
 
         return TriadDeckEvalDisplay.FormatDeckNameWithWinChance(deckName, TriadRun.GetDeckPreviewData(targetNpc, deckId));
+    }
+
+    private static void DrawDependencies() =>
+        PluginDependenciesUi.Draw(
+            TriadStrings.OptionalPluginsForPathingToNPCsOnTheMapTeleportingWhenNeeded,
+            [
+                PluginDependenciesUi.MappingTheRealmPlugin(
+                    TriadStrings.TravelsToTripleTriadNPCsFromSaucyMapLinksIncludingTeleportsN),
+                PluginDependenciesUi.QuestionablePlugin(
+                    TriadStrings.StartTripleTriadUnlockQuestsFromSaucyCardAndNPCSearch)
+            ]);
+
+    private static void DrawDeckOptimizerStatus()
+    {
+        if (!TriadRun.ShouldBuildOptimizedDeck() ||
+            !TriadDeckOptimizerJobs.TryGetActive(out var job))
+        {
+            return;
+        }
+
+        ImGui.Spacing();
+        ImGui.TextColored(SaucyTheme.BodyTextAccent, Loc.Format(TriadStrings.BuildingDeckForX, job.NpcName));
+
+        var openingLabel = job.FormatBestWinChance();
+        if (!string.IsNullOrEmpty(openingLabel))
+        {
+            ImGui.Text(Loc.Format(TriadStrings.OpeningWinChanceX, openingLabel));
+        }
+
+        var progress = Math.Clamp(job.ProgressPercent, 0, 100) / 100f;
+        Widgets.Bar(progress, Widgets.Available, Theme.Colors.Accent.Bright);
+
+        ImGui.TextDisabled(Loc.Format(TriadStrings.CardsOwnedX, job.NumOwnedCards.ToString("N0")));
+        ImGui.TextDisabled(Loc.Format(TriadStrings.PossibleDecksX, job.NumPossibleDecksDesc));
+        ImGui.TextDisabled(Loc.Format(TriadStrings.TestedX, job.NumTestedDecksDesc));
+        ImGui.TextDisabled(Loc.Format(TriadStrings.ProgressX, job.ProgressPercent));
+        ImGui.TextDisabled(Loc.Format(TriadStrings.TimeLeftX, job.FormatTimeLeftDesc()));
+
+        if (ImGui.Button(TriadStrings.CancelBuild, new(-1, 0)))
+        {
+            TriadRun.CancelDeckOptimizerJob(userCancelled: true);
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(TriadStrings.StopsTheCurrentBackgroundDeckBuild);
+        }
     }
 }

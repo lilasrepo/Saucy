@@ -1,4 +1,5 @@
 using Saucy.IPC;
+using Saucy.Resources.Optimizer;
 using System;
 namespace Saucy.TripleTriad.UI;
 
@@ -38,10 +39,8 @@ public partial class TriadSession
             return;
         }
 
-        if (TriadMapNavigation.IsExecutingMultiAreaRoute ||
-            (TriadMapNavigation.IsNavigationActive &&
-             !TriadMapNavigation.IsInNavigationTargetTerritory()) ||
-            Vnavmesh.ShouldDeferDeckOptimizerWork())
+        if (TriadMapNavigation.IsTravelingToNpcTerritory ||
+            MappingTheRealm.ShouldDeferDeckOptimizerWork())
         {
             return;
         }
@@ -91,8 +90,10 @@ public partial class TriadSession
         }
 
         _navigationOptimizerRetryCount++;
-        PrintOptimizerChat(
-            $"[Saucy] Deck optimization interrupted for {result.Npc.Name}; retry {_navigationOptimizerRetryCount}/{MaxNavigationOptimizerRetries}…");
+        PrintOptimizerChat(LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.DeckOptimizationInterruptedForXRetryXX),
+            result.Npc.Name,
+            _navigationOptimizerRetryCount,
+            MaxNavigationOptimizerRetries));
         _optimizerTimedOut = false;
         StartDeckOptimizer(result.Npc, ResolveRegionModsForNpc(result.Npc), navigationRequest: true);
         return true;

@@ -1,8 +1,11 @@
-﻿using FFXIVClientStructs.FFXIV.Client.UI;
+using Dalamud.Memory;
+using ECommons.GameHelpers;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using Saucy.TripleTriad.Utils;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 namespace Saucy.TripleTriad.UI;
 
 public class UIReaderTriadGame : IUIReader
@@ -10,40 +13,28 @@ public class UIReaderTriadGame : IUIReader
     public enum Status
     {
         NoErrors,
-        AddonNotFound,
-        AddonNotVisible,
-        PvPMatch,
-        FailedToReadMove,
-        FailedToReadRules,
-        FailedToReadRedPlayer,
-        FailedToReadCards
+        AddonNotFound
     }
-
-    private nint addonPtr;
 
     public UIStateTriadGame? currentState;
     public Status status = Status.AddonNotFound;
-    public bool HasErrors => status >= Status.FailedToReadMove;
-    public bool IsVisible => status is not Status.AddonNotFound and not Status.AddonNotVisible;
+    public bool IsVisible => status is not Status.AddonNotFound;
 
     public string GetAddonName() => "TripleTriad";
 
     public void OnAddonLost()
     {
-        SetStatus(Status.AddonNotFound);
+        status = Status.AddonNotFound;
         SetCurrentState(null);
-        addonPtr = nint.Zero;
     }
 
     public void OnAddonShown(nint addonPtr)
     {
-        this.addonPtr = addonPtr;
         TriadMgpTracker.SnapshotAtMatchStart();
     }
 
     public unsafe void OnAddonUpdate(nint addonPtr)
     {
-        this.addonPtr = addonPtr;
         var addon = (AddonTripleTriad*)addonPtr;
         if (addon is null)
         {
@@ -52,11 +43,6 @@ public class UIReaderTriadGame : IUIReader
 
         var newState = BuildState(addon);
         SetCurrentState(newState);
-
-        if (newState.isPvP)
-        {
-            SetStatus(Status.PvPMatch);
-        }
     }
 
     public unsafe void SyncCurrentFromAddon(nint addonPtr)
@@ -78,7 +64,6 @@ public class UIReaderTriadGame : IUIReader
             return;
         }
 
-        addonPtr = (nint)addon;
         SyncCurrentFromAddon((nint)addon);
     }
 
@@ -87,17 +72,16 @@ public class UIReaderTriadGame : IUIReader
         status = Status.NoErrors;
         var newState = new UIStateTriadGame
         {
-            isPlayerTurn = TriadTurnState.ReadIsPlayerTurn(&addon->AtkUnitBase), move = (byte)addon->TurnState, turnBannerVisible = TriadTurnState.IsTurnBannerVisible(&addon->AtkUnitBase)
+            isPlayerTurn = TriadTurnState.ReadIsPlayerTurn(&addon->AtkUnitBase), move = (byte)addon->TurnState, animationPending = TriadTurnState.IsAnimationPending(addon)
         };
 
-        var nodeArrL0 = GUINodeUtils.GetImmediateChildNodes(addon->AtkUnitBase.RootNode);
-        newState.redPlayerDesc = GetUIDescriptionRedPlayer(nodeArrL0);
-        if (newState.redPlayerDesc.Count == 0)
-        {
-            newState.redPlayerDesc = CollectVisibleNpcCandidateText(addon->AtkUnitBase.RootNode);
-        }
-        newState.rules = GetUIDescriptionRules(nodeArrL0);
-        newState.isPvP = GetUIStatePvP(nodeArrL0) && newState.redPlayerDesc.Count == 0;
+        var blueName = ReadText(&addon->AtkUnitBase, BlueNameAtkValueIndex);
+        var redName = ReadText(&addon->AtkUnitBase, RedNameAtkValueIndex);
+        // Whoever accepts a player's challenge sits red; without the swap the solver plays the opponent's hand.
+        var playsRed = redName == Player.Name && blueName != Player.Name;
+        var opponentName = playsRed ? blueName : redName;
+        newState.redPlayerDesc = string.IsNullOrEmpty(opponentName) ? [] : [opponentName];
+        newState.rules = ReadRules(&addon->AtkUnitBase);
 
         for (var idx = 0; idx < 5; idx++)
         {
@@ -110,22 +94,119 @@ public class UIReaderTriadGame : IUIReader
             newState.board[idx] = GetCardData(addon->Board[idx]);
         }
 
+        ReadCardIds(newState);
+#if DEBUG
+        LogSeats(&addon->AtkUnitBase, newState);
+#endif
+        if (playsRed)
+        {
+            newState.SwapSides();
+        }
+
+        newState.forcedSlot = TriadTurnState.ReadForcedSlot(&addon->AtkUnitBase);
         return newState;
     }
 
-    public event Action<UIStateTriadGame?>? OnUIStateChanged;
+    private const int BlueNameAtkValueIndex = 1;
+    private const int RedNameAtkValueIndex = 4;
+#if DEBUG
+    private const int AgentBlueSeatOffset = 64;
+    private const int AgentRedSeatOffset = 96;
+    private static string lastSeatsLog = string.Empty;
 
-    private void SetStatus(Status newStatus)
+    // shortcut: log-only look at how the game marks NPC vs player seats (title style, seat data), until tournament and challenge matches show it.
+    private static unsafe void LogSeats(AtkUnitBase* unit, UIStateTriadGame state)
     {
-        if (status != newStatus)
+        var agent = (byte*)AgentModule.Instance()->GetAgentByInternalId((AgentId)174);
+        if (agent == null || unit->AtkValuesCount < 13)
         {
-            status = newStatus;
-            if (HasErrors)
+            return;
+        }
+
+        static string Seat(byte* seat) =>
+            $"id={*(short*)seat} b16={seat[16]} b17={seat[17]} title={*(int*)(seat + 20)} " +
+            $"titleText={(seat[17] != 0 && *(nint*)(seat + 24) != 0 ? MemoryHelper.ReadStringNullTerminated(*(nint*)(seat + 24)) : "-")}";
+
+        var line = $"blue[style={unit->AtkValues[0].Int} {ReadText(unit, 1)} | {Seat(agent + AgentBlueSeatOffset)}] " +
+                   $"red[style={unit->AtkValues[3].Int} {ReadText(unit, 4)} | {Seat(agent + AgentRedSeatOffset)}] " +
+                   $"director={unit->AtkValues[12].Byte != 0} eventNpc={TriadTargetNpc.FromActiveMatch()?.Name ?? "none"} " +
+                   $"blueHand=[{string.Join(",", state.blueDeck.Select(card => card.cardId))}] redHand=[{string.Join(",", state.redDeck.Select(card => card.cardId))}] " +
+                   $"boardOwners=[{string.Join(",", state.board.Select(card => card.owner))}] forced={state.forcedSlot}";
+        if (line == lastSeatsLog)
+        {
+            return;
+        }
+
+        lastSeatsLog = line;
+        PluginLog.Debug($"[TriadSeats] {line}");
+    }
+#endif
+
+    private const int FirstRuleAtkValueIndex = 6;
+
+    private const int AgentRuleIdsOffset = 128;
+
+    private static unsafe string ReadText(AtkUnitBase* unit, int index)
+    {
+        if (index >= unit->AtkValuesCount)
+        {
+            return string.Empty;
+        }
+
+        var value = unit->AtkValues[index];
+        return value.Type is AtkValueType.String or AtkValueType.ManagedString or AtkValueType.String8 && value.String.Value != null
+            ? MemoryHelper.ReadSeStringNullTerminated((nint)value.String.Value).TextValue
+            : string.Empty;
+    }
+
+    private static unsafe List<string> ReadRules(AtkUnitBase* unit)
+    {
+        var rules = new List<string>();
+        var agent = AgentModule.Instance()->GetAgentByInternalId((AgentId)174);
+        if (agent != null)
+        {
+            for (var idx = 0; idx < 4; idx++)
             {
-                Svc.Log.Error("ui reader error: " + newStatus);
+                if (GameDataLoader.FindRuleByRowId(((byte*)agent)[AgentRuleIdsOffset + idx]) is { } rule)
+                {
+                    rules.Add(rule.GetCodeName());
+                }
+            }
+
+            return rules;
+        }
+
+        for (var idx = 0; idx < 4 && FirstRuleAtkValueIndex + idx < unit->AtkValuesCount; idx++)
+        {
+            var rule = ReadText(unit, FirstRuleAtkValueIndex + idx);
+            if (!string.IsNullOrEmpty(rule))
+            {
+                rules.Add(rule);
             }
         }
+
+        return rules;
     }
+
+    private const int TripleTriadNumberArray = 79;
+
+    private static unsafe void ReadCardIds(UIStateTriadGame state)
+    {
+        var data = AtkStage.Instance()->GetNumberArrayData((NumberArrayType)TripleTriadNumberArray);
+        if (data == null || data->AtkArrayData.Size < 1 + 6 * 19)
+        {
+            return;
+        }
+
+        for (var slot = 0; slot < 19; slot++)
+        {
+            var card = slot < 5 ? state.blueDeck[slot] : slot < 10 ? state.redDeck[slot - 5] : state.board[slot - 10];
+            var id = data->IntArray[2 + 6 * slot] & 0xFFFF;
+            card.cardId = card.isPresent && !card.IsHidden && id != 0xFFFF ? id : 0;
+        }
+    }
+
+    public event Action<UIStateTriadGame?>? OnUIStateChanged;
 
     private void SetCurrentState(UIStateTriadGame? newState)
     {
@@ -148,103 +229,6 @@ public class UIReaderTriadGame : IUIReader
             currentState = newState;
             OnUIStateChanged?.Invoke(newState);
         }
-    }
-
-    private unsafe List<string> GetUIDescriptionRedPlayer(AtkResNode*[]? level0)
-    {
-        var listRedDesc = new List<string>();
-
-        var nodeName0 = GUINodeUtils.PickNode(level0, 6, 12);
-        var nodeArrNameL1 = GUINodeUtils.GetImmediateChildNodes(nodeName0);
-        var nodeNameL1 = GUINodeUtils.PickNode(nodeArrNameL1, 0, 5);
-        var nodeArrNameL2 = GUINodeUtils.GetAllChildNodes(nodeNameL1);
-        var numParsed = 0;
-        if (nodeArrNameL2 is not null)
-        {
-            foreach (var testNode in nodeArrNameL2)
-            {
-                if (!GUINodeUtils.IsNodeVisible(testNode))
-                {
-                    continue;
-                }
-
-                numParsed++;
-                var text = GUINodeUtils.GetNodeText(testNode);
-                if (!string.IsNullOrEmpty(text))
-                {
-                    listRedDesc.Add(text);
-                }
-            }
-        }
-
-        return listRedDesc;
-    }
-
-    private unsafe List<string> CollectVisibleNpcCandidateText(AtkResNode* rootNode)
-    {
-        var candidates = new List<string>();
-        CollectVisibleTextNodes(rootNode, candidates);
-        return candidates;
-    }
-
-    private static unsafe void CollectVisibleTextNodes(AtkResNode* node, List<string> output)
-    {
-        if (node is null || !node->IsVisible())
-        {
-            return;
-        }
-
-        if ((int)node->Type == (int)NodeType.Text)
-        {
-            var text = GUINodeUtils.GetNodeText(node)?.Trim();
-            if (!string.IsNullOrEmpty(text) && text.Length >= 3)
-            {
-                output.Add(text);
-            }
-        }
-
-        foreach (var child in GUINodeUtils.GetImmediateChildNodes(node) ?? [])
-        {
-            CollectVisibleTextNodes(child, output);
-        }
-    }
-
-    private unsafe List<string> GetUIDescriptionRules(AtkResNode*[]? level0)
-    {
-        var listRuleDesc = new List<string>();
-
-        var nodeRule0 = GUINodeUtils.PickNode(level0, 4, 12);
-        var nodeArrRule = GUINodeUtils.GetImmediateChildNodes(nodeRule0);
-        if (nodeArrRule is { Length: 5 })
-        {
-            for (var idx = 0; idx < 4; idx++)
-            {
-                var text = GUINodeUtils.GetNodeText(nodeArrRule[4 - idx]);
-                if (!string.IsNullOrEmpty(text))
-                {
-                    listRuleDesc.Add(text);
-                }
-            }
-        }
-        else if (nodeArrRule is not null)
-        {
-            foreach (var node in nodeArrRule)
-            {
-                var text = GUINodeUtils.GetNodeText(node);
-                if (!string.IsNullOrEmpty(text))
-                {
-                    listRuleDesc.Add(text);
-                }
-            }
-        }
-
-        return listRuleDesc;
-    }
-
-    private unsafe bool GetUIStatePvP(AtkResNode*[]? level0)
-    {
-        var nodePvPButton = GUINodeUtils.PickNode(level0, 11, 12);
-        return GUINodeUtils.IsNodeVisible(nodePvPButton);
     }
 
     private unsafe (string, bool) GetCardTextureData(AddonTripleTriad.TripleTriadCard addonCard)

@@ -1,14 +1,22 @@
 using Dalamud.Game.Text.SeStringHandling.Payloads;
+using Saucy.Resources.Chat;
 namespace Saucy.TripleTriad;
 
 internal static class TriadBattleHall
 {
     public const uint TerritoryId = 579;
+    public const uint OpenTournamentTerritoryId = 940;
+    private const uint InvitationalParlorTerritoryId = 941;
 
-    public const string NavigationBlockedMessage =
-        "[Saucy] The Battlehall is a Duty Finder instance.\nSaucy cannot path there — enter via Duty Finder.";
+    public static string NavigationBlockedMessage => ChatStrings.TheBattlehallIsADutyFinderInstanceSaucyCannotPathThereEnterV;
 
     public static bool IsBattleHallTerritory(uint territoryId) => territoryId == TerritoryId;
+
+    public static bool IsOpenTournamentTerritory(uint territoryId) => territoryId == OpenTournamentTerritoryId;
+
+    public static bool IsDraftTournamentTerritory(uint territoryId) => territoryId is OpenTournamentTerritoryId or InvitationalParlorTerritoryId;
+
+    public static bool IsMatchedTerritory(uint territoryId) => IsBattleHallTerritory(territoryId) || IsDraftTournamentTerritory(territoryId);
 
     public static bool IsBattleHallLocation(MapLinkPayload location) =>
         IsBattleHallTerritory(location.TerritoryType.RowId);
@@ -29,14 +37,6 @@ internal static class TriadBattleHall
 
     public static bool IsBattleHallNpc(GameNpcInfo info) =>
         info?.Location != null && IsBattleHallLocation(info.Location);
-
-    public static bool IsBattleHallCard(GameCardInfo cardInfo) =>
-        cardInfo != null &&
-        cardInfo.RewardNpcs.Count > 0 &&
-        cardInfo.RewardNpcs.TrueForAll(IsBattleHallRewardNpc);
-
-    private static bool IsBattleHallRewardNpc(int npcId) =>
-        GameNpcDB.Get().mapNpcs.TryGetValue(npcId, out var info) && IsBattleHallNpc(info);
 
     public static bool ShouldBlockMapNavigation(TriadNpc? npc, MapLinkPayload? location) =>
         (npc != null && IsBattleHallNpc(npc)) ||

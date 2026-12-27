@@ -2,6 +2,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using Saucy.IPC;
+using Saucy.Resources.Triad;
 namespace Saucy.TripleTriad;
 
 internal static class TriadNpcQuestUi
@@ -17,27 +18,22 @@ internal static class TriadNpcQuestUi
 
     public static void DrawUnlockQuestIconRow(GameNpcInfo? npcInfo)
     {
-        if (npcInfo == null || npcInfo.UnlockQuestId == 0)
+        var questId = npcInfo == null ? 0 : TriadNpcUnlockHelper.GetMissingQuest(npcInfo);
+        if (questId == 0)
         {
             return;
         }
 
-        if (TriadMemoryReads.IsNpcUnlockedByProgress(npcInfo) ||
-            TriadNpcUnlockHelper.IsUnlockRequirementSatisfied(npcInfo))
-        {
-            return;
-        }
-
-        var snapshot = GetSnapshot(npcInfo);
+        var snapshot = GetSnapshot(questId);
         if (snapshot.IsComplete)
         {
             return;
         }
 
-        var questName = npcInfo.UnlockQuestName;
+        var questName = TriadNpcUnlockHelper.GetQuestName(questId);
         if (string.IsNullOrEmpty(questName))
         {
-            questName = $"Quest #{npcInfo.UnlockQuestId}";
+            questName = Loc.Format(TriadStrings.QuestX, questId);
         }
 
         var tooltip = BuildTooltip(snapshot, questName);
@@ -46,15 +42,15 @@ internal static class TriadNpcQuestUi
         ImGuiLayout.DrawIconTextRow(
             FontAwesomeIcon.BookOpen,
             tooltip,
-            () => HandleUnlockQuestClick(npcInfo, questName, snapshot),
+            () => HandleUnlockQuestClick(questId, questName, snapshot),
             () => ImGui.Text(questName));
     }
 
-    private static void HandleUnlockQuestClick(GameNpcInfo npcInfo, string questName, QuestSnapshot snapshot)
+    private static void HandleUnlockQuestClick(uint questId, string questName, QuestSnapshot snapshot)
     {
         if (!Questionable.IsInstalled)
         {
-            Svc.Chat.Print("[Saucy] Install Questionable (/qst) to start quests from Saucy.");
+            Svc.Chat.Print(TriadStrings.InstallQuestionableQstToStartQuestsFromSaucy);
             return;
         }
 
@@ -64,11 +60,11 @@ internal static class TriadNpcQuestUi
         }
 
         InvalidateCache();
-        snapshot = GetSnapshot(npcInfo);
+        snapshot = GetSnapshot(questId);
 
-        if (QuestionableTriad.TryStartSingleQuest(npcInfo.UnlockQuestId))
+        if (QuestionableTriad.TryStartSingleQuest(questId))
         {
-            Svc.Chat.Print($"[Saucy] Sent \"{questName}\" to Questionable.");
+            Svc.Chat.Print(Loc.Format(TriadStrings.SentXToQuestionable, questName));
             InvalidateCache();
             return;
         }
@@ -79,7 +75,7 @@ internal static class TriadNpcQuestUi
         }
         else
         {
-            Svc.Chat.PrintError($"[Saucy] Questionable could not start \"{questName}\".");
+            Svc.Chat.PrintError(Loc.Format(TriadStrings.QuestionableCouldNotStartX, questName));
         }
     }
 
@@ -87,43 +83,36 @@ internal static class TriadNpcQuestUi
     {
         if (!Questionable.IsInstalled)
         {
-            return "Install Questionable (/qst) to start this quest.";
+            return TriadStrings.InstallQuestionableQstToStartThisQuest;
         }
 
         if (!snapshot.HasAutomationPath)
         {
-            return "Not supported in Questionable yet.";
+            return TriadStrings.NotSupportedInQuestionableYet;
         }
 
         if (snapshot.CanStart)
         {
-            return $"Start \"{questName}\" with Questionable";
+            return Loc.Format(TriadStrings.StartXWithQuestionable, questName);
         }
 
         return snapshot.StatusMessage;
     }
 
-    private static QuestSnapshot GetSnapshot(GameNpcInfo npcInfo)
+    private static QuestSnapshot GetSnapshot(uint questId)
     {
-        var questId = npcInfo.UnlockQuestId;
         if (_snapshot != null && _cachedQuestId == questId)
         {
             return _snapshot;
         }
 
         _cachedQuestId = questId;
-        _snapshot = BuildSnapshot(npcInfo);
+        _snapshot = BuildSnapshot(questId);
         return _snapshot;
     }
 
-    private static QuestSnapshot BuildSnapshot(GameNpcInfo npcInfo)
+    private static QuestSnapshot BuildSnapshot(uint questId)
     {
-        var questId = npcInfo.UnlockQuestId;
-        if (TriadNpcUnlockHelper.IsUnlockRequirementSatisfied(npcInfo))
-        {
-            return CompleteSnapshot(QuestionableTriad.HasAutomationPath(questId));
-        }
-
         if (!Questionable.IsInstalled)
         {
             return new()
@@ -152,7 +141,7 @@ internal static class TriadNpcQuestUi
         {
             return new()
             {
-                IsComplete = false, HasAutomationPath = true, CanStart = false, StatusMessage = "Quest already accepted."
+                IsComplete = false, HasAutomationPath = true, CanStart = false, StatusMessage = TriadStrings.QuestAlreadyAccepted
             };
         }
 
@@ -160,13 +149,12 @@ internal static class TriadNpcQuestUi
         {
             return new()
             {
-                IsComplete = false, HasAutomationPath = true, CanStart = false, StatusMessage = "Quest unavailable in Questionable."
+                IsComplete = false, HasAutomationPath = true, CanStart = false, StatusMessage = TriadStrings.QuestUnavailableInQuestionable
             };
         }
 
         if (!QuestionableTriad.IsReadyToAccept(questId))
         {
-            // Finished quests are also not "ready to accept" in Questionable — don't blame prerequisites for that.
             if (TriadMemoryReads.IsQuestCompleteOrUnneeded(questId))
             {
                 return CompleteSnapshot(hasAutomationPath);
@@ -174,7 +162,7 @@ internal static class TriadNpcQuestUi
 
             return new()
             {
-                IsComplete = false, HasAutomationPath = true, CanStart = false, StatusMessage = "Prerequisites not met yet (check Questionable /qst)."
+                IsComplete = false, HasAutomationPath = true, CanStart = false, StatusMessage = TriadStrings.PrerequisitesNotMetYetCheckQuestionableQst
             };
         }
 

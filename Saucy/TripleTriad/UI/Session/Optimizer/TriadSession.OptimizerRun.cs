@@ -1,4 +1,6 @@
 using Saucy.IPC;
+using Saucy.Resources.Chat;
+using Saucy.Resources.Optimizer;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -6,11 +8,12 @@ namespace Saucy.TripleTriad.UI;
 
 public partial class TriadSession
 {
-    private static string FormatOptimizerTimedOutFallbackMessage() =>
-        $"[Saucy] Deck optimizer timed out after {Math.Clamp(C.DeckOptimizerTimeoutMinutes, 1, 15)} min; using best deck found so far.";
+    private static LocText FormatOptimizerTimedOutFallbackMessage() =>
+        LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.DeckOptimizerTimedOutAfterXMinUsingBestDeckFoundSoFar),
+            Math.Clamp(C.DeckOptimizerTimeoutMinutes, 1, 15));
 
-    private static string FormatOptimizerAbortedFallbackMessage() =>
-        "[Saucy] Deck optimizer aborted; using best deck found so far.";
+    private static LocText FormatOptimizerAbortedFallbackMessage() =>
+        LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.DeckOptimizerAbortedUsingBestDeckFoundSoFar));
 
     public void CancelDeckOptimizerJob(bool userCancelled = true, bool markTimedOut = false) =>
         TriadDeckOptimizerJobs.CancelActive(userCancelled, markTimedOut || userCancelled);
@@ -41,6 +44,14 @@ public partial class TriadSession
         }
 
         if (!premadeRequest && !ShouldBuildOptimizedDeck())
+        {
+            return;
+        }
+
+        if (!premadeRequest &&
+            !forceRebuild &&
+            !navigationRequest &&
+            ShouldSkipBackgroundOptimizedDeckBuild(npc))
         {
             return;
         }
@@ -100,14 +111,18 @@ public partial class TriadSession
 
         if (TriadDeckOptimizerJobs.IsRunningForSessionKey(optimizerKey))
         {
-            AnnounceOptimizerSkipOnce($"{optimizerKey}:running", $"[Saucy] Still optimizing deck for {npc.Name}...");
+            AnnounceOptimizerSkipOnce(
+                $"{optimizerKey}:running",
+                LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.StillOptimizingDeckForX), npc.Name));
             return;
         }
 
         if (profileGS == null || profileGS.HasErrors)
         {
-            AnnounceOptimizerSkipOnce($"{optimizerKey}:profile",
-                $"[Saucy] Profile reader unavailable; optimizing deck for {npc.Name} (cannot save to profile).");
+            AnnounceOptimizerSkipOnce(
+                $"{optimizerKey}:profile",
+                LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.ProfileReaderUnavailableOptimizingDeckForXCannotSaveToProfil),
+                    npc.Name));
         }
 
         GameCardDB.Get().Refresh();
@@ -115,27 +130,27 @@ public partial class TriadSession
         if (PlayerSettingsDB.Get().ownedCards.Count == 0)
         {
             AnnounceOptimizerSkipOnce($"{optimizerKey}:no_cards",
-                "[Saucy] Deck optimizer skipped: no owned cards in collection cache.");
+                LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.DeckOptimizerSkippedNoOwnedCardsInCollectionCache)));
             return;
         }
 
-        if (Vnavmesh.ShouldDeferDeckOptimizerWork())
+        if (MappingTheRealm.ShouldDeferDeckOptimizerWork())
         {
-            AnnounceOptimizerSkipOnce($"{optimizerKey}:vnav",
-                "[Saucy] Waiting for vnavmesh before building deck…");
+            AnnounceOptimizerSkipOnce($"{optimizerKey}:mtr",
+                LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.WaitingForMappingTheRealmBeforeBuildingDeck)));
             return;
         }
 
-        if (TriadMapNavigation.IsExecutingMultiAreaRoute)
+        if (TriadMapNavigation.IsTravelingToNpcTerritory)
         {
             AnnounceOptimizerSkipOnce($"{optimizerKey}:route",
-                "[Saucy] Waiting for zone route before building deck…");
+                LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.WaitingForZoneRouteBeforeBuildingDeck)));
             return;
         }
 
         _lastOptimizerSkipKey = string.Empty;
 
-        PrintOptimizerChat($"[Saucy] Optimizing deck for {npc.Name}...");
+        PrintOptimizerChat(LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.OptimizingDeckForX), npc.Name));
 
         var regionModsForOptimizer = BuildRegionModsForOptimizer(npc, regionMods);
         var request = new TriadDeckOptimizerStartRequest(
@@ -175,7 +190,8 @@ public partial class TriadSession
             if (result.UserCancelled)
             {
                 MarkOptimizerPassFailedLocked(result);
-                PrintOptimizerChat($"[Saucy] Deck optimization cancelled for {result.Npc?.Name ?? "NPC"}.");
+                PrintOptimizerChat(LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.DeckOptimizationCancelledForX),
+                    result.Npc?.Name ?? ChatStrings.ThisNPC));
                 return;
             }
 
@@ -183,7 +199,7 @@ public partial class TriadSession
             {
                 if (result.TimedOut || result.Aborted)
                 {
-                    PrintOptimizerChat(result.TimedOut
+                    PrintOptimizerChat(result.TimedOut && !TriadGenericOpponent.HasUnknownDeck(result.Npc)
                         ? FormatOptimizerTimedOutFallbackMessage()
                         : FormatOptimizerAbortedFallbackMessage(), true);
                 }
@@ -196,12 +212,11 @@ public partial class TriadSession
 
                 if (TriadUiState.IsBoardVisible() && !result.NavigationRequest)
                 {
-                    _deferredPostMatchOptimizedDeck = result.Deck;
-                    _deferredPostMatchEstWinChance = result.BestEstWinChance;
+                    _deferredPostMatchResult = result;
                     return;
                 }
 
-                ApplyOptimizedDeckToProfileLocked(result.Deck, result.BestEstWinChance);
+                ApplyOptimizedDeckToProfileLocked(result.Deck, result);
                 return;
             }
 
@@ -240,7 +255,9 @@ public partial class TriadSession
             PrepareStaleDeckRebuildLocked(npc, sessionKey);
             AnnounceOptimizerSkipOnce(
                 $"{sessionKey}:new_cards",
-                $"[Saucy] Rebuilding deck for {npc.Name} ({newCards} new cards since last build).");
+                LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.RebuildingDeckForXXNewCardsSinceLastBuild),
+                    npc.Name,
+                    newCards));
             return false;
         }
 
@@ -248,7 +265,7 @@ public partial class TriadSession
         {
             CancelOptimizerIfRunningAfterSkip();
             var cacheSkipKey = $"{BuildOptimizerSessionKey(npc, regionMods)}:cache";
-            AnnounceOptimizerSkipOnce(cacheSkipKey, cachedMessage);
+            AnnounceOptimizerSkipOnce(cacheSkipKey, cachedMessage.Value);
             return true;
         }
 
@@ -256,13 +273,10 @@ public partial class TriadSession
         {
             CancelOptimizerIfRunningAfterSkip();
             var skipKey = $"{BuildOptimizerSessionKey(npc, regionMods)}:profile";
-            var message =
-                $"[Saucy] Using existing optimized deck for {npc.Name} in profile slot {_optimizerTargetDeckId + 1}.";
-            AnnounceOptimizerSkipOnce(skipKey, message);
+            AnnounceOptimizerSkipOnce(skipKey, BuildExistingOptimizedDeckMessage(npc));
             return true;
         }
 
-        // No cached or profile deck for this NPC/session — run the optimizer (and save to cache on success).
         return false;
     }
 
@@ -288,7 +302,7 @@ public partial class TriadSession
 
         if (TryAdoptCachedDeckLocked(npc, regionMods, out var cachedMessage) && cachedMessage is not null)
         {
-            TriadDeckLog.Print(cachedMessage);
+            TriadDeckLog.Print(cachedMessage.Value);
             return true;
         }
 
@@ -297,15 +311,19 @@ public partial class TriadSession
             return false;
         }
 
-        TriadDeckLog.Print(
-            $"[Saucy] Using existing optimized deck for {npc.Name} in profile slot {_optimizerTargetDeckId + 1}.");
+        TriadDeckLog.Print(BuildExistingOptimizedDeckMessage(npc));
         return true;
     }
+
+    private LocText BuildExistingOptimizedDeckMessage(TriadNpc npc) =>
+        LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.UsingExistingOptimizedDeckForXInProfileSlotX),
+            npc.Name,
+            _optimizerTargetDeckId + 1);
 
     private bool TrySlotCachedDeckIntoProfileLocked(
         TriadNpc npc,
         List<TriadGameModifier> regionMods,
-        out string? message)
+        out LocText? message)
     {
         message = null;
         if (npc is null)
@@ -352,23 +370,24 @@ public partial class TriadSession
         preGameNpc = npc;
         lastGameNpc = npc;
 
-        var deckName = $"{npc.Name} (Saucy)";
+        var deckName = GetSaucyDeckName(npc);
         preGameDecks[targetDeckId] = new()
         {
             id = targetDeckId, name = deckName, solverDeck = solverDeck
         };
         DebugScreenMemory.UpdatePlayerDeck(solverDeck);
 
-        message =
-            $"[Saucy] Loaded cached deck into profile slot {targetDeckId + 1} for {npc.Name}.";
-        Svc.Log.Info(message);
+        message = LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.LoadedCachedDeckIntoProfileSlotXForX),
+            targetDeckId + 1,
+            npc.Name);
+        Svc.Log.Info(message.Value.English);
         return true;
     }
 
     private bool TryAdoptCachedDeckLocked(
         TriadNpc npc,
         List<TriadGameModifier> regionMods,
-        out string? message)
+        out LocText? message)
     {
         message = null;
         if (npc is null || !TrySlotCachedDeckIntoProfileLocked(npc, regionMods, out message))
@@ -391,9 +410,10 @@ public partial class TriadSession
         ClearOptimizerStartBlockLocked();
         ScheduleOptimizedDeckPreviewEval(targetDeckId, deckData.solverDeck, npc, regionMods);
 
-        message ??=
-            $"[Saucy] Using cached deck for {npc.Name} in profile slot {targetDeckId + 1}.";
-        Svc.Log.Info(message);
+        message ??= LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.UsingCachedDeckForXInProfileSlotX),
+            npc.Name,
+            targetDeckId + 1);
+        Svc.Log.Info(message.Value.English);
 
         return true;
     }
@@ -401,15 +421,7 @@ public partial class TriadSession
     private void MarkOptimizerPassFailedLocked(TriadDeckOptimizerResult result)
     {
         _optimizerTimedOut = true;
-        var npc = result.Npc ?? preGameNpc;
-        if (npc is null)
-        {
-            return;
-        }
-
-        BlockOptimizerStartForSessionLocked(
-            BuildOptimizerSessionKey(npc, preGameMods),
-            OptimizerStartFailureCooldown);
+        BlockOptimizerStartForSessionLocked(result.SessionKey, OptimizerStartFailureCooldown);
     }
 
     private void RecordOptimizedDeckBuiltUtc(TriadNpc npc)
@@ -447,7 +459,9 @@ public partial class TriadSession
 
     private bool TryAdoptExistingSaucyDeckLocked(TriadNpc npc, List<TriadGameModifier> regionMods)
     {
-        if (profileGS == null || profileGS.HasErrors)
+        // The deck name only holds the NPC, so without a cache entry the saved deck can be from a match with other rules.
+        if (profileGS == null || profileGS.HasErrors || TriadGenericOpponent.HasUnknownDeck(npc) ||
+            !TriadOptimizedDeckCacheStore.TryGetEntry(BuildOptimizerSessionKey(npc, regionMods), out _))
         {
             return false;
         }
@@ -457,13 +471,7 @@ public partial class TriadSession
             return false;
         }
 
-        var profileDecks = profileGS.GetPlayerDecks();
-        if (profileDecks == null || deckIdx < 0 || deckIdx >= profileDecks.Length)
-        {
-            return false;
-        }
-
-        var profileDeck = profileDecks[deckIdx];
+        var profileDeck = GetProfileDeck(deckIdx);
         if (profileDeck == null)
         {
             return false;
@@ -501,7 +509,7 @@ public partial class TriadSession
     {
         deckIdx = -1;
 
-        var expectedName = $"{npc.Name} (Saucy)";
+        var expectedName = GetSaucyDeckName(npc);
         var profileDecks = profileGS?.GetPlayerDecks();
         if (profileDecks == null)
         {
@@ -538,7 +546,7 @@ public partial class TriadSession
         !string.IsNullOrWhiteSpace(deck.name) &&
         deck.name.Equals(expectedName, StringComparison.OrdinalIgnoreCase);
 
-    private void ApplyOptimizedDeckToProfileLocked(TriadDeck optimizedDeck, float? estWinChance = null)
+    private void ApplyOptimizedDeckToProfileLocked(TriadDeck optimizedDeck, TriadDeckOptimizerResult result)
     {
         if (preGameNpc is not { } npc)
         {
@@ -550,30 +558,33 @@ public partial class TriadSession
             return;
         }
 
+        var builtForMods = TriadOptimizerSessionKey.RegionModsFromSignatures(result.SessionKey.Split(':').Skip(1));
         if (!TryApplyOptimizedDeckFromCardsLocked(
             npc,
-            preGameMods,
+            builtForMods,
             cardIds,
             out var appliedDeck,
             out var targetDeckId,
-            estWinChance: estWinChance) ||
+            estWinChance: result.BestEstWinChance) ||
             appliedDeck is null)
         {
-            PrintOptimizerChat("[Saucy] Failed to write optimized deck to profile.", true);
+            PrintOptimizerChat(
+                LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.FailedToWriteOptimizedDeckToProfile)),
+                true);
             return;
         }
 
         _optimizerTargetDeckId = targetDeckId;
         HasOptimizedDeckApplied = true;
         preGameBestId = targetDeckId;
-        _optimizerSessionKey = BuildOptimizerSessionKey(npc, preGameMods);
+        _optimizerSessionKey = result.SessionKey;
         _optimizerTimedOut = false;
         ClearOptimizerStartBlockLocked();
         _navigationOptimizerRetryCount = 0;
         _navigationOptimizerRetrySessionKey = string.Empty;
         RecordOptimizedDeckBuiltUtc(npc);
 
-        var deckName = $"{npc.Name} (Saucy)";
+        var deckName = GetSaucyDeckName(npc);
         var deckData = new DeckData
         {
             id = targetDeckId, name = deckName, solverDeck = appliedDeck
@@ -581,12 +592,13 @@ public partial class TriadSession
         preGameDecks[targetDeckId] = deckData;
         DebugScreenMemory.UpdatePlayerDeck(appliedDeck);
 
-        PrintOptimizerChat(
-            $"[Saucy] Optimized deck written to slot {targetDeckId + 1} for {npc.Name}.");
+        PrintOptimizerChat(LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.OptimizedDeckWrittenToSlotXForX),
+            targetDeckId + 1,
+            npc.Name));
 
-        ScheduleOptimizedDeckPreviewEval(targetDeckId, appliedDeck, npc, preGameMods);
+        ScheduleOptimizedDeckPreviewEval(targetDeckId, appliedDeck, npc, builtForMods);
         BeginDeckSelectPostWriteCooldown();
-        Svc.Framework.Run(() => TriadDeckSelectAutomation.PrepareRetryWithOptimizedDeck(targetDeckId));
+        Svc.Framework.Run(TriadDeckSelectAutomation.PrepareRetryWithOptimizedDeck);
     }
 
     private static bool TryExtractCardIdsFromProfileDeck(TriadProfileDeckReader.PlayerDeck deck, out ushort[] cardIds)
@@ -636,7 +648,9 @@ public partial class TriadSession
             var card = optimizedDeck?.knownCards?[idx];
             if (card == null || card.Id <= 0)
             {
-                PrintOptimizerChat($"[Saucy] Deck optimizer deck has invalid card at slot {idx + 1}.", true);
+                PrintOptimizerChat(
+                    LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.DeckOptimizerDeckHasInvalidCardAtSlotX), idx + 1),
+                    true);
                 return false;
             }
 
@@ -669,7 +683,7 @@ public partial class TriadSession
             return false;
         }
 
-        var deckName = $"{npc.Name} (Saucy)";
+        var deckName = GetSaucyDeckName(npc);
         if (profileGS == null || profileGS.HasErrors)
         {
             Svc.Log.Warning("[Saucy] Profile reader unavailable; using optimized deck in memory only.");
@@ -705,10 +719,9 @@ public partial class TriadSession
         TriadNpc npc,
         List<TriadGameModifier> regionMods,
         int deckId,
-        TriadDeck deck,
         float winChance)
     {
-        if (npc is null || deck is null || winChance <= 0f)
+        if (npc is null || winChance <= 0f)
         {
             return;
         }
@@ -723,18 +736,7 @@ public partial class TriadSession
             }
         }
 
-        var sessionKey = BuildOptimizerSessionKey(npc, regionMods);
-        if (TriadOptimizedDeckCacheStore.TryUpdateEstWinChance(sessionKey, winChance))
-        {
-            return;
-        }
-
-        if (!TryExtractOptimizedCardIds(deck, out var cardIds))
-        {
-            return;
-        }
-
-        PersistGeneratedDeckCache(npc, regionMods, cardIds, winChance);
+        TriadOptimizedDeckCacheStore.TryUpdateEstWinChance(BuildOptimizerSessionKey(npc, regionMods), winChance);
     }
 
     private static void PersistGeneratedDeckCache(
@@ -785,7 +787,7 @@ public partial class TriadSession
             {
                 deckData = new()
                 {
-                    id = deckId, name = $"{npc.Name} (Saucy)", solverDeck = deck
+                    id = deckId, name = GetSaucyDeckName(npc), solverDeck = deck
                 };
                 preGameDecks[deckId] = deckData;
             }

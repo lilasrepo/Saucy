@@ -1,16 +1,22 @@
 using ECommons.Automation;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using System;
 namespace Saucy.TripleTriad;
 
 internal static unsafe class TriadBoardAutomation
 {
+    private const int RedStyleValueIndex = 3;
+    private const int PlayerStyle = 3;
+
     private static bool boardActiveForSnapshot;
+    private static bool placingCard;
 
     public static bool Tick()
     {
         if (!TriadUiState.IsBoardVisible())
         {
             boardActiveForSnapshot = false;
+            placingCard = false;
             return false;
         }
 
@@ -23,7 +29,6 @@ internal static unsafe class TriadBoardAutomation
         {
             boardActiveForSnapshot = true;
             TriadRun.ResetForNewMatch();
-            TriadCardFarmSession.ResetDropVerification();
             TriadRewardDropTracker.SnapshotAtMatchStart();
         }
 
@@ -35,11 +40,11 @@ internal static unsafe class TriadBoardAutomation
 
         var canPlace = state != null &&
                        TriadTurnState.CanBlueAct(turnState, state.isPlayerTurn) &&
-                       !(TriadTurnState.IsBoardPickPhase(turnState) && state.turnBannerVisible);
+                       !(TriadTurnState.IsBoardPickPhase(turnState) && state.animationPending);
 
         if (canPlace &&
             TriadRun.hasMove &&
-            TriadRun.IsMoveReadyForPlacement() &&
+            TriadRun.IsMoveReadyForPlacement(IsAgainstPlayer(&triadAddon->AtkUnitBase)) &&
             TriadRun.moveCardIdx >= 0 &&
             TriadRun.moveBoardIdx >= 0)
         {
@@ -50,24 +55,35 @@ internal static unsafe class TriadBoardAutomation
         return false;
     }
 
-    private static bool PlaceCard(int which, int slot)
+    private static bool IsAgainstPlayer(AtkUnitBase* board) =>
+        board->AtkValuesCount > RedStyleValueIndex && board->AtkValues[RedStyleValueIndex].Int == PlayerStyle;
+
+    private static void PlaceCard(int which, int slot)
     {
+        if (placingCard)
+        {
+            return;
+        }
+
+        placingCard = true;
         try
         {
             if (!TriadLocalClientStructs.TryGetBoard(out var addon, false))
             {
-                return false;
+                return;
             }
 
             Callback.Fire(&addon->AtkUnitBase, true, 14, (uint)slot + ((uint)which << 16));
             addon->AtkUnitBase.Update(0);
             addon->TurnState = 0;
-            return true;
         }
         catch (Exception ex)
         {
             Svc.Log.Error(ex, "[TriadBoardAutomation] PlaceCard failed");
-            return false;
+        }
+        finally
+        {
+            placingCard = false;
         }
     }
 }

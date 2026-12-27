@@ -1,6 +1,6 @@
-#nullable disable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 namespace Saucy.TripleTriad.GameLogic;
@@ -8,7 +8,6 @@ namespace Saucy.TripleTriad.GameLogic;
 public partial class TriadDeckOptimizer
 {
     public delegate void FoundDeckDelegate(TriadDeck deck, float estWinChance);
-    public delegate void UpdatePossibleCount(string numPossibleDesc);
     private const int DeckSlotCommon = -1;
     private const int DeckSlotLocked = -2;
 
@@ -27,19 +26,19 @@ public partial class TriadDeckOptimizer
 
     private readonly int numGamesToPlay;
     private readonly int numPriorityToBuild;
-    private readonly int[][] permutationList;
     private volatile bool bAbort;
     private CardPool currentPool;
-    private TriadGameSolver currentSolver;
+    private TriadGameSolver currentSolver = null!;
     private bool isOrderImportant;
+    private bool hasRandomRules;
 
     public volatile bool IsPaused;
 
-    private TriadDeck npcRedDeck;
+    private TriadDeck[] redDecks = [];
     private long numMsElapsed;
     private long numPossibleDecks;
     private long numTestedDecks;
-    public TriadDeck optimizedDeck;
+    public TriadDeck? optimizedDeck;
 
     public TriadDeckOptimizer()
     {
@@ -64,39 +63,15 @@ public partial class TriadDeckOptimizer
 #if DEBUG
         debugMode = true;
 #endif
-
-        permutationList = new int[120][];
-        var ListIdx = 0;
-        for (var IdxP0 = 0; IdxP0 < 5; IdxP0++)
-        {
-            for (var IdxP1 = 0; IdxP1 < 5; IdxP1++)
-            {
-                if (IdxP1 == IdxP0) { continue; }
-                for (var IdxP2 = 0; IdxP2 < 5; IdxP2++)
-                {
-                    if (IdxP2 == IdxP0 || IdxP2 == IdxP1) { continue; }
-                    for (var IdxP3 = 0; IdxP3 < 5; IdxP3++)
-                    {
-                        if (IdxP3 == IdxP0 || IdxP3 == IdxP1 || IdxP3 == IdxP2) { continue; }
-                        for (var IdxP4 = 0; IdxP4 < 5; IdxP4++)
-                        {
-                            if (IdxP4 == IdxP0 || IdxP4 == IdxP1 || IdxP4 == IdxP2 || IdxP4 == IdxP3) { continue; }
-
-                            permutationList[ListIdx] = [IdxP0, IdxP1, IdxP2, IdxP3, IdxP4];
-                            ListIdx++;
-                        }
-                    }
-                }
-            }
-        }
     }
-    public event FoundDeckDelegate OnFoundDeck;
 
-    public void Initialize(TriadNpc npc, TriadGameModifier[] regionMods, List<TriadCard> lockedCards)
+    public event FoundDeckDelegate? OnFoundDeck;
+
+    public void Initialize(TriadNpc npc, TriadGameModifier[] regionMods, List<TriadCard?> lockedCards, TriadDeck[]? opponentDecks = null)
     {
-        npcRedDeck = npc?.Deck != null
-            ? new TriadDeck(npc.Deck.knownCards, npc.Deck.unknownCardPool)
-            : null;
+        redDecks = opponentDecks is { Length: > 0 } ? opponentDecks
+            : npc?.Deck != null ? [new TriadDeck(npc.Deck.knownCards, npc.Deck.unknownCardPool)]
+            : [];
         numPossibleDecks = 1;
         numTestedDecks = 0;
         numMsElapsed = 0;
@@ -106,6 +81,8 @@ public partial class TriadDeckOptimizer
         currentSolver = new(new TriadGameAgentRandom(null, 0));
         TriadNpcSimulationRules.InitializeSimulation(currentSolver, npc, regionMods);
 
+        hasRandomRules = opponentDecks is { Length: > 0 } &&
+                         currentSolver.simulation.modifiers.Exists(static mod => mod is TriadGameModifierRoulette roulette && roulette.GetResolvedRule() == null);
         isOrderImportant = false;
         foreach (var mod in currentSolver.simulation.modifiers)
         {
@@ -119,25 +96,70 @@ public partial class TriadDeckOptimizer
         }
     }
 
-    public Task Process(TriadNpc npc, TriadGameModifier[] regionMods, List<TriadCard> lockedCards)
+    public static int FindBestDeck(IReadOnlyList<TriadDeck> decks, List<TriadGameModifier> mods, TriadDeck[] opponentDecks)
+    {
+        var scorer = new TriadDeckOptimizer { redDecks = opponentDecks };
+        var solver = new TriadGameSolver(new TriadGameAgentRandom(null, 0));
+        solver.InitializeSimulation(mods);
+        var bestIdx = 0;
+        var bestScore = -1;
+        for (var idx = 0; idx < decks.Count; idx++)
+        {
+            var score = scorer.GetDeckScore(solver, decks[idx], 0, 1);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestIdx = idx;
+            }
+        }
+
+        return bestIdx;
+    }
+
+    public Task Process(List<TriadCard?> lockedCards)
     {
         numTestedDecks = 0;
         bAbort = false;
 
-        return Task.Run(() => { FindDecksScored(regionMods, lockedCards); });
+        return Task.Run(() => { FindDecksScored(lockedCards); });
     }
 
-    public void AbortProcess() => bAbort = true;
+    private static TriadDeck CreateStrongestDeck(IEnumerable<TriadCard> ownedCards)
+    {
+        var hand = new List<TriadCard>();
+        foreach (var card in ownedCards.Where(static card => card != null && card.IsValid()).OrderByDescending(GetCardScore))
+        {
+            if ((card.Rarity == ETriadCardRarity.Legendary && hand.Exists(static other => other.Rarity == ETriadCardRarity.Legendary)) ||
+                (card.Rarity >= ETriadCardRarity.Epic && hand.Count(static other => other.Rarity >= ETriadCardRarity.Epic) >= 2))
+            {
+                continue;
+            }
+
+            hand.Add(card);
+            if (hand.Count == SlotIterator.numSlots)
+            {
+                return new(hand);
+            }
+        }
+
+        return new(PlayerSettingsDB.Get().starterCards);
+    }
+
+    public void AbortProcess()
+    {
+        bAbort = true;
+        loopPauseEvent.Set();
+    }
 
     public bool IsAborted() => bAbort;
 
-    public void GuessDeck(List<TriadCard> lockedCards)
+    public void GuessDeck(List<TriadCard?> lockedCards)
     {
         if (currentPool.commonList == null && currentPool.priorityLists == null)
         {
             Logger.WriteLine("Skip deck building, everything was locked");
 
-            optimizedDeck = new(lockedCards);
+            optimizedDeck = new(lockedCards!);
         }
         else
         {
@@ -213,7 +235,7 @@ public partial class TriadDeckOptimizer
 
     private int GetDeckScore(TriadGameSolver solver, TriadDeck testDeck, int randomSeed, int numGamesDiv)
     {
-        if (npcRedDeck == null)
+        if (redDecks.Length == 0)
         {
             return 0;
         }
@@ -229,7 +251,7 @@ public partial class TriadDeckOptimizer
                 break;
             }
 
-            var gameStateR = solver.StartSimulation(testDeck, npcRedDeck, ETriadGameState.InProgressRed);
+            var gameStateR = solver.StartSimulation(testDeck, redDecks[idxGame % redDecks.Length], ETriadGameState.InProgressRed);
             solver.RunSimulation(gameStateR, agentRandom, agentRandom);
             deckScore += gameStateR.state == ETriadGameState.BlueWins ? 2 :
                 gameStateR.state == ETriadGameState.BlueDraw ? 1 : 0;
@@ -239,7 +261,7 @@ public partial class TriadDeckOptimizer
                 break;
             }
 
-            var gameStateB = solver.StartSimulation(testDeck, npcRedDeck, ETriadGameState.InProgressBlue);
+            var gameStateB = solver.StartSimulation(testDeck, redDecks[idxGame % redDecks.Length], ETriadGameState.InProgressBlue);
             solver.RunSimulation(gameStateB, agentRandom, agentRandom);
             deckScore += gameStateB.state == ETriadGameState.BlueWins ? 2 :
                 gameStateB.state == ETriadGameState.BlueDraw ? 1 : 0;

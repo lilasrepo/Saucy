@@ -12,12 +12,55 @@ internal static unsafe class TriadPrepDeckSelectReader
         state.decks.Clear();
 
         var baseNode = &addon->AtkUnitBase;
-        if (TryReadDeckListAt(baseNode, state, scanCardTextures))
+        if (!TryReadDeckListAt(baseNode, state, scanCardTextures))
+        {
+            TryReadGenericDeckLists(baseNode, state, scanCardTextures);
+        }
+
+        ReadClientDecks(baseNode, state);
+    }
+
+    private const int SmallCardIconBase = 88000;
+
+    // The node walk finds extra empty rows; the addon's values hold the real deck count, names and card icons.
+    private static void ReadClientDecks(AtkUnitBase* unit, UIStateTriadPrep state)
+    {
+        if (unit->AtkValuesCount < 2)
         {
             return;
         }
 
-        TryReadGenericDeckLists(baseNode, state, scanCardTextures);
+        var values = unit->AtkValues;
+        var count = values[0].Int;
+        if (count < 0 || 8 + 7 * (count - 1) >= unit->AtkValuesCount)
+        {
+            return;
+        }
+
+        if (state.decks.Count > count)
+        {
+            state.decks.RemoveRange(count, state.decks.Count - count);
+        }
+
+        while (state.decks.Count < count)
+        {
+            state.decks.Add(new UIStateTriadPrepDeck { id = state.decks.Count });
+        }
+
+        for (var deck = 0; deck < count; deck++)
+        {
+            var nameValue = values[3 + 7 * deck];
+            if (nameValue.String.Value != null)
+            {
+                state.decks[deck].name = Dalamud.Memory.MemoryHelper.ReadSeStringNullTerminated((nint)nameValue.String.Value).TextValue;
+            }
+
+            for (var card = 0; card < 5; card++)
+            {
+                var icon = values[4 + 7 * deck + card].Int;
+                state.decks[deck].cardIds[card] = icon > SmallCardIconBase ? icon - SmallCardIconBase : 0;
+            }
+        }
     }
 
     private static bool TryReadDeckListAt(AtkUnitBase* baseNode, UIStateTriadPrep state, bool scanCardTextures)
@@ -53,7 +96,7 @@ internal static unsafe class TriadPrepDeckSelectReader
 
             var deckOb = new UIStateTriadPrepDeck
             {
-                id = state.decks.Count, rootNodeAddr = (ulong)rowNode, name = ReadDeckRowName(rowNode)
+                id = state.decks.Count, name = ReadDeckRowName(rowNode)
             };
 
             if (scanCardTextures)
@@ -101,7 +144,7 @@ internal static unsafe class TriadPrepDeckSelectReader
 
                 var deckOb = new UIStateTriadPrepDeck
                 {
-                    id = parsedRows.Count, rootNodeAddr = (ulong)rowNode, name = deckName ?? string.Empty
+                    id = parsedRows.Count, name = deckName ?? string.Empty
                 };
 
                 if (scanCardTextures)

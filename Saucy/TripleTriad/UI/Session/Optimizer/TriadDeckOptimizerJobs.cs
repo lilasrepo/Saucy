@@ -1,6 +1,7 @@
-#nullable disable
+using Saucy.Resources.Optimizer;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 namespace Saucy.TripleTriad.UI;
@@ -9,8 +10,9 @@ internal static class TriadDeckOptimizerJobs
 {
     private static readonly object Sync = new();
     private static readonly TimeSpan StalePausedCancelAfter = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan UnknownDeckTimeLimit = TimeSpan.FromSeconds(20);
     private static int passId;
-    private static TriadDeckOptimizerJob activeJob;
+    private static TriadDeckOptimizerJob? activeJob;
 
     public static bool InProgressAny
     {
@@ -62,17 +64,17 @@ internal static class TriadDeckOptimizerJobs
         }
     }
 
-    public static bool TryGetActivePassIdForNpc(int npcId, out int passId)
+    public static bool TryGetActivePassIdForNpc(int npcId, out int activePassId)
     {
         lock (Sync)
         {
             if (!IsJobRunningLocked(activeJob) || activeJob.Npc?.Id != npcId)
             {
-                passId = 0;
+                activePassId = 0;
                 return false;
             }
 
-            passId = activeJob.PassId;
+            activePassId = activeJob.PassId;
             return true;
         }
     }
@@ -125,7 +127,7 @@ internal static class TriadDeckOptimizerJobs
             var optimizer = new TriadDeckOptimizer();
             var cts = request.NavigationRequest
                 ? new()
-                : new CancellationTokenSource(TimeSpan.FromMinutes(timeoutMinutes));
+                : new CancellationTokenSource(TriadGenericOpponent.HasUnknownDeck(request.Npc) ? UnknownDeckTimeLimit : TimeSpan.FromMinutes(timeoutMinutes));
             optimizer.OnFoundDeck += (deck, estWinChance) =>
             {
                 lock (Sync)
@@ -144,7 +146,6 @@ internal static class TriadDeckOptimizerJobs
                 SessionKey = request.SessionKey,
                 Npc = request.Npc,
                 NavigationRequest = request.NavigationRequest,
-                RegionMods = request.RegionMods,
                 LockedCards = request.LockedCards,
                 StartUtc = DateTime.UtcNow,
                 LastStatsPollUtc = DateTime.UtcNow,
@@ -173,17 +174,17 @@ internal static class TriadDeckOptimizerJobs
                     {
                         optimizer.AbortProcess();
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // ignored
+                        Svc.Log.Verbose(ex, "[Saucy] Optimizer abort failed");
                     }
                 });
             }
 
-            optimizer.Initialize(request.Npc, request.RegionMods, request.LockedCards);
+            optimizer.Initialize(request.Npc, request.RegionMods, request.LockedCards, TriadGenericOpponent.GetOpponentDecks(request.Npc));
             startedPassId = jobPassId;
 
-            _ = optimizer.Process(request.Npc, request.RegionMods, request.LockedCards)
+            _ = optimizer.Process(request.LockedCards)
                 .ContinueWith(
                     _ => FinishOnThreadPool(jobPassId),
                     CancellationToken.None,
@@ -236,13 +237,17 @@ internal static class TriadDeckOptimizerJobs
             }
 
             Svc.Log.Warning(
-                "[Saucy] Cancelling deck optimizer after {Minutes} min paused (solver/navmesh busy).",
+                "[Saucy] Cancelling deck optimizer after {Minutes} min paused (solver/navigation busy).",
                 StalePausedCancelAfter.TotalMinutes);
             CancelActive(markTimedOut: true);
         }
     }
 
-    private static void FinishOnThreadPool(int finishedPassId)
+    // Clearing the job a frame before its result is applied let navigation start a second build that discarded this one.
+    private static void FinishOnThreadPool(int finishedPassId) =>
+        Svc.Framework.Run(() => FinishOnFramework(finishedPassId));
+
+    private static void FinishOnFramework(int finishedPassId)
     {
         TriadDeckOptimizerJob job;
         TriadDeckOptimizerResult result;
@@ -257,11 +262,10 @@ internal static class TriadDeckOptimizerJobs
             job = activeJob;
             job.CompletionSignaled = true;
             activeJob = null;
-            QueueOpeningEvalLocked(job);
             result = BuildResultLocked(job);
         }
 
-        Svc.Framework.Run(() => TriadRun.OnDeckOptimizerJobFinished(result));
+        TriadRun.OnDeckOptimizerJobFinished(result);
     }
 
     private static TriadDeckOptimizerResult BuildResultLocked(TriadDeckOptimizerJob job)
@@ -297,10 +301,10 @@ internal static class TriadDeckOptimizerJobs
             job.BestEstWinChance);
     }
 
-    private static bool IsJobRunningLocked(TriadDeckOptimizerJob job) =>
+    private static bool IsJobRunningLocked([NotNullWhen(true)] TriadDeckOptimizerJob? job) =>
         job != null && !job.CompletionSignaled;
 
-    private static void CancelJobLocked(TriadDeckOptimizerJob job, bool markTimedOut)
+    private static void CancelJobLocked(TriadDeckOptimizerJob? job, bool markTimedOut)
     {
         if (job == null || job.CompletionSignaled)
         {
@@ -316,94 +320,27 @@ internal static class TriadDeckOptimizerJobs
         {
             job.Cts.Cancel();
         }
-        catch
+        catch (Exception ex)
         {
-            // ignored
+            Svc.Log.Verbose(ex, "[Saucy] Optimizer cancel failed");
         }
 
         job.Optimizer.AbortProcess();
     }
 
-    private static void QueueOpeningEvalLocked(TriadDeckOptimizerJob job)
-    {
-        var debounceVersion = ++job.OpeningEvalDebounceVersion;
-        var passId = job.PassId;
-        var npc = job.Npc;
-        var regionMods = job.RegionMods;
-
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(500).ConfigureAwait(false);
-
-            TriadDeck deckToEval;
-            lock (Sync)
-            {
-                if (activeJob?.PassId != passId ||
-                    job.OpeningEvalDebounceVersion != debounceVersion ||
-                    job.LatestCandidateDeck == null)
-                {
-                    return;
-                }
-
-                deckToEval = job.LatestCandidateDeck;
-                job.OpeningEvalInFlight = true;
-            }
-
-            try
-            {
-                if (TriadUiState.IsBoardVisible())
-                {
-                    return;
-                }
-
-                var chance = TriadDeckEvaluator.EvaluateOpeningMoveThrottled(deckToEval, npc, regionMods);
-                lock (Sync)
-                {
-                    if (activeJob?.PassId != passId || job.OpeningEvalDebounceVersion != debounceVersion)
-                    {
-                        return;
-                    }
-
-                    if (job.BestOpeningChance.numGames <= 0 || chance.IsBetterThan(job.BestOpeningChance))
-                    {
-                        job.BestOpeningChance = chance;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Svc.Log.Error(ex, "[Saucy] Optimizer opening eval failed for {Npc}", npc?.Name ?? "NPC");
-            }
-            finally
-            {
-                lock (Sync)
-                {
-                    if (activeJob?.PassId == passId && job.OpeningEvalDebounceVersion == debounceVersion)
-                    {
-                        job.OpeningEvalInFlight = false;
-                    }
-                }
-            }
-        });
-    }
-
     private sealed class TriadDeckOptimizerJob
     {
         public float? BestEstWinChance;
-        public SolverResult BestOpeningChance;
         public bool CompletionSignaled;
-        public CancellationTokenSource Cts;
+        public CancellationTokenSource Cts = null!;
         public DateTime LastStatsPollUtc;
-        public TriadDeck LatestCandidateDeck;
-        public List<TriadCard> LockedCards;
+        public TriadDeck? LatestCandidateDeck;
+        public List<TriadCard?> LockedCards = null!;
         public bool NavigationRequest;
-        public TriadNpc Npc;
-        public int OpeningEvalDebounceVersion;
-        public bool OpeningEvalInFlight;
-        public TriadDeckOptimizer Optimizer;
+        public TriadNpc Npc = null!;
+        public TriadDeckOptimizer Optimizer = null!;
         public int PassId;
         public DateTime? PausedSinceUtc;
-        public TriadGameModifier[] RegionMods;
         public string SessionKey = string.Empty;
         public DateTime StartUtc;
         public bool TimedOut;
@@ -431,8 +368,6 @@ internal static class TriadDeckOptimizerJobs
                 Npc?.Id ?? 0,
                 progress,
                 BestEstWinChance,
-                BestOpeningChance,
-                OpeningEvalInFlight,
                 numOwned,
                 numPossible,
                 numTested,
@@ -450,14 +385,14 @@ internal readonly struct TriadDeckOptimizerStartRequest
     string sessionKey,
     TriadNpc npc,
     TriadGameModifier[] regionMods,
-    List<TriadCard> lockedCards,
+    List<TriadCard?> lockedCards,
     bool navigationRequest,
     int timeoutMinutes)
 {
     public string SessionKey { get; } = sessionKey;
     public TriadNpc Npc { get; } = npc;
     public TriadGameModifier[] RegionMods { get; } = regionMods;
-    public List<TriadCard> LockedCards { get; } = lockedCards;
+    public List<TriadCard?> LockedCards { get; } = lockedCards;
     public bool NavigationRequest { get; } = navigationRequest;
     public int TimeoutMinutes { get; } = timeoutMinutes;
 }
@@ -469,8 +404,6 @@ internal readonly struct TriadDeckOptimizerJobSnapshot
     int npcId,
     int progressPercent,
     float? bestEstWinChance,
-    SolverResult bestOpeningChance,
-    bool openingEvalInFlight,
     int numOwnedCards,
     string numPossibleDecksDesc,
     string numTestedDecksDesc,
@@ -485,8 +418,6 @@ internal readonly struct TriadDeckOptimizerJobSnapshot
     public int NpcId { get; } = npcId;
     public int ProgressPercent { get; } = progressPercent;
     public float? BestEstWinChance { get; } = bestEstWinChance;
-    public SolverResult BestOpeningChance { get; } = bestOpeningChance;
-    public bool OpeningEvalInFlight { get; } = openingEvalInFlight;
     public int NumOwnedCards { get; } = numOwnedCards;
     public string NumPossibleDecksDesc { get; } = numPossibleDecksDesc;
     public string NumTestedDecksDesc { get; } = numTestedDecksDesc;
@@ -496,20 +427,14 @@ internal readonly struct TriadDeckOptimizerJobSnapshot
     public bool TimedOut { get; } = timedOut;
     public bool UserCancelled { get; } = userCancelled;
 
-    public string FormatBestWinChance()
+    public string? FormatBestWinChance() => BestEstWinChance is { } chance ? $"{chance * 100f:F0}%" : null;
+
+    public string FormatBuildProgress()
     {
-        var opening = TriadDeckEvalDisplay.FormatWinChanceLabel(BestOpeningChance);
-        if (!string.IsNullOrEmpty(opening))
-        {
-            return opening;
-        }
-
-        if (OpeningEvalInFlight)
-        {
-            return "…";
-        }
-
-        return BestEstWinChance is float chance ? $"{chance * 100f:F0}%" : null;
+        var best = FormatBestWinChance();
+        return string.IsNullOrEmpty(best)
+            ? Loc.Format(OptimizerStrings.BuildingDeckX, ProgressPercent)
+            : Loc.Format(OptimizerStrings.BuildingDeckXX, ProgressPercent, best);
     }
 
     public string FormatTimeLeftDesc()
@@ -543,7 +468,7 @@ internal readonly struct TriadDeckOptimizerResult
     bool timedOut,
     bool userCancelled,
     bool aborted,
-    TriadDeck deck,
+    TriadDeck? deck,
     float? bestEstWinChance)
 {
     public int PassId { get; } = passId;
@@ -553,6 +478,6 @@ internal readonly struct TriadDeckOptimizerResult
     public bool TimedOut { get; } = timedOut;
     public bool UserCancelled { get; } = userCancelled;
     public bool Aborted { get; } = aborted;
-    public TriadDeck Deck { get; } = deck;
+    public TriadDeck? Deck { get; } = deck;
     public float? BestEstWinChance { get; } = bestEstWinChance;
 }

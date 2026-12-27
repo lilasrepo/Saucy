@@ -1,4 +1,3 @@
-#nullable disable
 using System;
 using System.Collections.Generic;
 namespace Saucy.TripleTriad.GameLogic;
@@ -18,12 +17,11 @@ public class TriadGameSimulationState
     public const int boardSizeSq = boardSize * boardSize;
     public bool bDebugRules;
     public TriadCardInstance[] board;
-    public TriadDeckInstance deckBlue;
-    public TriadDeckInstance deckRed;
+    public TriadDeckInstance deckBlue = null!;
+    public TriadDeckInstance deckRed = null!;
     public int forcedCardIdx;
     public int numCardsPlaced;
     public int numRestarts;
-    public ETriadGameSpecialMod resolvedSpecial;
     public ETriadGameState state;
     public int[] typeMods;
 
@@ -32,7 +30,6 @@ public class TriadGameSimulationState
         board = new TriadCardInstance[boardSizeSq];
         typeMods = new int[Enum.GetNames(typeof(ETriadCardType)).Length];
         state = ETriadGameState.InProgressBlue;
-        resolvedSpecial = ETriadGameSpecialMod.None;
         numCardsPlaced = 0;
         numRestarts = 0;
         forcedCardIdx = -1;
@@ -49,7 +46,10 @@ public class TriadGameSimulationState
         board = new TriadCardInstance[copyFrom.board.Length];
         for (var Idx = 0; Idx < board.Length; Idx++)
         {
-            board[Idx] = (copyFrom.board[Idx] == null) ? null : new TriadCardInstance(copyFrom.board[Idx]);
+            if (copyFrom.board[Idx] != null)
+            {
+                board[Idx] = new TriadCardInstance(copyFrom.board[Idx]);
+            }
         }
 
         typeMods = new int[copyFrom.typeMods.Length];
@@ -63,7 +63,6 @@ public class TriadGameSimulationState
         state = copyFrom.state;
         numCardsPlaced = copyFrom.numCardsPlaced;
         numRestarts = copyFrom.numRestarts;
-        resolvedSpecial = copyFrom.resolvedSpecial;
         forcedCardIdx = copyFrom.forcedCardIdx;
         bDebugRules = copyFrom.bDebugRules;
     }
@@ -74,7 +73,6 @@ public class TriadGameSimulation
     public static int[][] cachedNeis = new int[9][];
     public TriadGameModifier.EFeature modFeatures = TriadGameModifier.EFeature.None;
     public List<TriadGameModifier> modifiers = [];
-    public ETriadGameSpecialMod specialRules;
 
     public TriadGameSimulationState StartGame(TriadDeck deckBlue, TriadDeck deckRed, ETriadGameState state)
     {
@@ -89,7 +87,7 @@ public class TriadGameSimulation
         };
     }
 
-    public void Initialize(IEnumerable<TriadGameModifier> modsA, IEnumerable<TriadGameModifier> modsB = null)
+    public void Initialize(IEnumerable<TriadGameModifier> modsA, IEnumerable<TriadGameModifier>? modsB = null)
     {
         modifiers.Clear();
 
@@ -97,7 +95,7 @@ public class TriadGameSimulation
         {
             foreach (var mod in modsA)
             {
-                var modCopy = (TriadGameModifier)Activator.CreateInstance(mod.GetType());
+                var modCopy = TriadGameModifierDB.CreateFresh(mod);
                 modifiers.Add(modCopy);
             }
         }
@@ -106,7 +104,7 @@ public class TriadGameSimulation
         {
             foreach (var mod in modsB)
             {
-                var modCopy = (TriadGameModifier)Activator.CreateInstance(mod.GetType());
+                var modCopy = TriadGameModifierDB.CreateFresh(mod);
                 modifiers.Add(modCopy);
             }
         }
@@ -114,10 +112,7 @@ public class TriadGameSimulation
         UpdateSpecialRules();
     }
 
-    /// <summary>
-    ///     Deep-clones modifiers so parallel simulations never share modifier instances
-    ///     (MemberwiseClone shares nested Roulette resolved rules).
-    /// </summary>
+    // Deep copy: MemberwiseClone would share Roulette's resolved rule between parallel simulations.
     public void DeepCopyModifiersFrom(TriadGameSimulation source)
     {
         modifiers.Clear();
@@ -131,7 +126,7 @@ public class TriadGameSimulation
 
     private static TriadGameModifier CloneModifierDeep(TriadGameModifier mod)
     {
-        var clone = (TriadGameModifier)Activator.CreateInstance(mod.GetType())!;
+        var clone = TriadGameModifierDB.CreateFresh(mod);
         if (mod is TriadGameModifierRoulette roulette && roulette.GetResolvedRule() is { } resolvedRule)
         {
             ((TriadGameModifierRoulette)clone).SetRuleInstance(CloneModifierDeep(resolvedRule));
@@ -142,16 +137,12 @@ public class TriadGameSimulation
 
     public void UpdateSpecialRules()
     {
-        specialRules = ETriadGameSpecialMod.None;
         modFeatures = TriadGameModifier.EFeature.None;
         foreach (var mod in modifiers)
         {
-            specialRules |= mod.GetSpecialRules();
             modFeatures |= mod.GetFeatures();
         }
     }
-
-    public bool HasSpecialRule(ETriadGameSpecialMod specialRule) => (specialRules & specialRule) != ETriadGameSpecialMod.None;
 
     public bool PlaceCard(TriadGameSimulationState gameState, int cardIdx, TriadDeckInstance cardDeck, ETriadCardOwner owner, int boardPos)
     {
@@ -179,7 +170,7 @@ public class TriadGameSimulation
                 gameState.state = ETriadGameState.InProgressBlue;
             }
 
-            bResult = (owner == ETriadCardOwner.Red) || !HasSpecialRule(ETriadGameSpecialMod.IgnoreOwnedCheck);
+            bResult = true;
 
             var bAllowCombo = false;
             if ((modFeatures & TriadGameModifier.EFeature.CardPlaced) != 0)
@@ -226,14 +217,6 @@ public class TriadGameSimulation
         return bResult;
     }
 
-    public bool PlaceCard(TriadGameSimulationState gameState, TriadCard card, ETriadCardOwner owner, int boardPos)
-    {
-        var useDeck = (owner == ETriadCardOwner.Blue) ? gameState.deckBlue : gameState.deckRed;
-        var cardIdx = useDeck.GetCardIndex(card);
-
-        return PlaceCard(gameState, cardIdx, useDeck, owner, boardPos);
-    }
-
     public static int GetBoardPos(int x, int y) => x + (y * TriadGameSimulationState.boardSize);
 
     public static void GetBoardXY(int pos, out int x, out int y)
@@ -242,7 +225,7 @@ public class TriadGameSimulation
         y = pos / TriadGameSimulationState.boardSize;
     }
 
-    public static int[] GetNeighbors(TriadGameSimulationState gameState, int boardPos)
+    public static int[] GetNeighbors(int boardPos)
     {
         GetBoardXY(boardPos, out var boardPosX, out var boardPosY);
 
@@ -356,7 +339,7 @@ public class TriadGameSimulation
     {
         for (var idxPos = 0; idxPos < 9; idxPos++)
         {
-            cachedNeis[idxPos] = GetNeighbors(null, idxPos);
+            cachedNeis[idxPos] = GetNeighbors(idxPos);
         }
     }
 }

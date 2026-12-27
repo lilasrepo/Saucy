@@ -1,6 +1,8 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
+using Saucy.Resources.Triad;
 using System;
+using System.Globalization;
 using System.Linq;
 namespace Saucy.TripleTriad;
 
@@ -13,11 +15,11 @@ internal static class TriadCacheSettingsUi
         {
             if (Svc.ClientState.IsLoggedIn)
             {
-                ImGui.TextDisabled(TcLoc.T("No cached decks yet."));
+                ImGui.TextDisabled(TriadStrings.NoCachedDecksYet);
             }
             else
             {
-                ImGui.TextDisabled(TcLoc.T("Log in to view cached decks."));
+                ImGui.TextDisabled(TriadStrings.LogInToViewCachedDecks);
             }
         }
         else
@@ -43,12 +45,13 @@ internal static class TriadCacheSettingsUi
         var deckCount = character.Entries.Count;
         var deckCountLabel = deckCount switch
         {
-            0 => "no cached decks",
-            1 => "1 cached deck",
-            var _ => $"{deckCount} cached decks"
+            0 => TriadStrings.NoCachedDecks,
+            1 => TriadStrings._1CachedDeck,
+            var _ => Loc.Format(TriadStrings.XCachedDecks, deckCount)
         };
 
-        var header = $"{character.DisplayName} — {deckCountLabel}";
+        // Keyed on the character: the label changes with the deck count and language.
+        var header = $"{character.DisplayName} — {deckCountLabel}###SaucyDeckCache{character.ContentId}";
         var flags = character.IsCurrentCharacter ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None;
         // porting-note(api12): Dalamud API12 ImRaii has no Header(); CollapsingHeader needs no End-scope.
         if (ImGui.CollapsingHeader(header, flags))
@@ -61,7 +64,7 @@ internal static class TriadCacheSettingsUi
     {
         if (character.Entries.Count == 0)
         {
-            ImGui.TextDisabled(TcLoc.T("No optimized decks saved for this character yet."));
+            ImGui.TextDisabled(TriadStrings.NoOptimizedDecksSavedForThisCharacterYet);
             return;
         }
 
@@ -74,16 +77,18 @@ internal static class TriadCacheSettingsUi
 
     private static string FormatCacheEntryLine(TriadOptimizedDeckCacheEntry entry)
     {
-        var npcLabel = string.IsNullOrWhiteSpace(entry.NpcName) ? $"NPC {entry.NpcId}" : entry.NpcName;
+        var npcLabel = string.IsNullOrWhiteSpace(entry.NpcName) ? Loc.Format(TriadStrings.NPCX, entry.NpcId) : entry.NpcName;
         var rulesLabel = FormatRulesLabel(entry.SessionKey);
         var builtLabel = entry.BuiltUtcTicks > 0
-            ? new DateTime(entry.BuiltUtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("g")
-            : "unknown time";
-        var winLabel = entry.EstWinChance > 0f ? $" · {entry.EstWinChance * 100f:F0}% opening" : string.Empty;
+            ? new DateTime(entry.BuiltUtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+            : TriadStrings.UnknownTime;
+        var winLabel = entry.EstWinChance > 0f
+            ? Loc.Format(TriadStrings.XOpening, (entry.EstWinChance * 100f).ToString("F0"))
+            : string.Empty;
 
         return string.IsNullOrEmpty(rulesLabel)
-            ? $"{npcLabel}{winLabel} · {builtLabel}"
-            : $"{npcLabel} ({rulesLabel}){winLabel} · {builtLabel}";
+            ? Loc.Format(TriadStrings.XXX, npcLabel, winLabel, builtLabel)
+            : Loc.Format(TriadStrings.XXXX, npcLabel, rulesLabel, winLabel, builtLabel);
     }
 
     private static string FormatRulesLabel(string sessionKey)
@@ -106,7 +111,7 @@ internal static class TriadCacheSettingsUi
     {
         var ctrlHeld = ImGui.GetIO().KeyCtrl;
         using var clearDisabled = ImRaii.Disabled(!ctrlHeld);
-        if (ImGui.Button(TcLoc.L("Clear deck cache for this character")))
+        if (ImGui.Button(TriadStrings.ClearDeckCacheForThisCharacter))
         {
             TriadOptimizedDeckCacheStore.ClearActiveCharacter();
         }
@@ -115,8 +120,8 @@ internal static class TriadCacheSettingsUi
         {
             ImGui.SetTooltip(
                 ctrlHeld
-                    ? TcLoc.T("Deletes OptimizedDeckCache.json for the logged-in character.")
-                    : TcLoc.T("Hold Ctrl while clicking to clear the cache for this character."));
+                    ? TriadStrings.DeletesOptimizedDeckCacheJsonForTheLoggedInCharacter
+                    : TriadStrings.HoldCtrlWhileClickingToClearTheCacheForThisCharacter);
         }
     }
 }

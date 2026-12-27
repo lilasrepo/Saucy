@@ -1,9 +1,9 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using ECommons.Reflection;
 using Saucy.IPC;
+using Saucy.Resources.Dependencies;
 using System;
 using System.Linq;
 using System.Numerics;
@@ -14,15 +14,6 @@ internal static class PluginDependenciesUi
 {
     public const string VeynRepositoryUrl = "https://puni.sh/api/repository/veyn";
 
-    public static DependencyEntry Vnavmesh(string description) =>
-        new(
-            "vnavmesh",
-            "vnavmesh",
-            description,
-            VeynRepositoryUrl,
-            [],
-            () => IPC.Vnavmesh.IsInstalled);
-
     public static DependencyEntry BossModPlugin(string description) =>
         new(
             "Boss Mod",
@@ -32,16 +23,14 @@ internal static class PluginDependenciesUi
             [],
             () => BossMod.IsInstalled);
 
-    public static DependencyEntry LifestreamPlugin(string description) =>
+    public static DependencyEntry MappingTheRealmPlugin(string description) =>
         new(
-            "Lifestream",
-            "Lifestream",
+            "MappingTheRealm",
+            IPCNames.MappingTheRealm,
             description,
-            "https://github.com/NightmareXIV/MyDalamudPlugins/raw/main/pluginmaster.json",
-            [
-                "https://raw.githubusercontent.com/NightmareXIV/MyDalamudPlugins/main/pluginmaster.json"
-            ],
-            () => Lifestream.IsInstalled);
+            "https://love.puni.sh/ment.json",
+            [],
+            () => MappingTheRealm.IsInstalled);
 
     public static DependencyEntry QuestionablePlugin(string description) =>
         new(
@@ -52,6 +41,15 @@ internal static class PluginDependenciesUi
             [],
             () => Questionable.IsInstalled);
 
+    public static DependencyEntry AutoRetainerPlugin(string description) =>
+        new(
+            "AutoRetainer",
+            IPCNames.AutoRetainer,
+            description,
+            "https://love.puni.sh/ment.json",
+            [],
+            () => AutoRetainerIpc.IsInstalled);
+
     public static void Draw(string intro, ReadOnlySpan<DependencyEntry> dependencies)
     {
         ImGui.TextWrapped(intro);
@@ -60,6 +58,7 @@ internal static class PluginDependenciesUi
         foreach (var entry in dependencies)
         {
             DrawDependency(entry);
+            ImGui.Dummy(new(0, 6));
         }
     }
 
@@ -68,7 +67,7 @@ internal static class PluginDependenciesUi
         using var id = ImRaii.PushId(entry.InternalName);
         var state = GetState(entry.InternalName, entry.IsInstalled);
 
-        ImGui.TextColored(SaucyTheme.ColorOr(SaucyTheme.SectionTitle, ImGuiCol.Text), entry.DisplayName);
+        ImGui.TextColored(SaucyTheme.SectionTitle, entry.DisplayName);
         ImGui.TextWrapped(entry.Description);
 
         ImGui.Spacing();
@@ -93,14 +92,14 @@ internal static class PluginDependenciesUi
 
         if (showAddRepo)
         {
-            if (ImGui.Button(TcLoc.L("Add repository")))
+            if (ImGui.Button(DependenciesStrings.AddRepository))
             {
                 TryAddRepository(entry);
             }
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(TcLoc.T($"Add {entry.PrimaryRepositoryUrl} to Custom Plugin Repositories."));
+                ImGui.SetTooltip(Loc.Format(DependenciesStrings.AddXToCustomPluginRepositories, entry.PrimaryRepositoryUrl));
             }
 
             firstButton = false;
@@ -113,18 +112,16 @@ internal static class PluginDependenciesUi
                 ImGui.SameLine();
             }
 
-            if (ImGui.Button(TcLoc.L("Install plugin")))
+            if (ImGui.Button(DependenciesStrings.InstallPlugin))
             {
                 TryInstallPlugin(entry);
             }
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(TcLoc.T($"Install {entry.DisplayName} from its plugin repository."));
+                ImGui.SetTooltip(Loc.Format(DependenciesStrings.InstallXFromItsPluginRepository, entry.DisplayName));
             }
         }
-
-        ImGui.Dummy(new(0, 6));
     }
 
     private static bool IsRepositoryAdded(DependencyEntry entry)
@@ -144,14 +141,14 @@ internal static class PluginDependenciesUi
     {
         if (DalamudReflector.HasRepo(entry.PrimaryRepositoryUrl))
         {
-            Svc.Chat.Print($"[Saucy] {entry.DisplayName} repository is already added.");
+            Svc.Chat.Print(Loc.Format(DependenciesStrings.XRepositoryIsAlreadyAdded, entry.DisplayName));
             return;
         }
 
         DalamudReflector.AddRepo(entry.PrimaryRepositoryUrl, true);
         DalamudReflector.SaveDalamudConfig();
         DalamudReflector.ReloadPluginMasters();
-        Svc.Chat.Print($"[Saucy] Added {entry.DisplayName} repository.");
+        Svc.Chat.Print(Loc.Format(DependenciesStrings.AddedXRepository, entry.DisplayName));
     }
 
     private static void TryInstallPlugin(DependencyEntry entry)
@@ -164,11 +161,11 @@ internal static class PluginDependenciesUi
     {
         if (await DalamudReflector.AddPlugin(repoUrl, entry.InternalName))
         {
-            Svc.Chat.Print($"[Saucy] Installed {entry.DisplayName}.");
+            Svc.Chat.Print(Loc.Format(DependenciesStrings.InstalledX, entry.DisplayName));
         }
         else
         {
-            Svc.Chat.PrintError($"[Saucy] Could not install {entry.DisplayName}. Check the plugin installer for details.");
+            Svc.Chat.PrintError(Loc.Format(DependenciesStrings.CouldNotInstallXCheckThePluginInstallerForDetails, entry.DisplayName));
         }
     }
 
@@ -177,18 +174,20 @@ internal static class PluginDependenciesUi
         switch (state)
         {
             case DependencyState.Ready:
-                DrawStatusLine(FontAwesomeIcon.Check, ImGuiColors.HealerGreen, "Installed");
+                DrawStatusLine(FontAwesomeIcon.Check, SaucyTheme.BodyTextAccent, DependenciesStrings.Installed);
                 break;
             case DependencyState.InstalledNotLoaded:
-                DrawStatusLine(FontAwesomeIcon.ExclamationTriangle, ImGuiColors.DalamudYellow, "Installed but not loaded");
+            case DependencyState.Outdated:
+                DrawStatusLine(FontAwesomeIcon.ExclamationTriangle, Theme.Warning,
+                    state == DependencyState.Outdated ? DependenciesStrings.UpdateNeeded : DependenciesStrings.InstalledButNotLoaded);
                 ImGui.SameLine();
-                if (ImGui.Button(TcLoc.L("Open installer")))
+                if (ImGui.Button(DependenciesStrings.OpenInstaller))
                 {
                     Svc.PluginInterface.OpenPluginInstallerTo(PluginInstallerOpenKind.InstalledPlugins, string.Empty);
                 }
                 break;
             default:
-                DrawStatusLine(FontAwesomeIcon.Times, ImGuiColors.DalamudRed, "Not installed");
+                DrawStatusLine(FontAwesomeIcon.Times, Theme.Warning, DependenciesStrings.NotInstalled);
                 break;
         }
     }
@@ -201,6 +200,11 @@ internal static class PluginDependenciesUi
         if (isReady())
         {
             return DependencyState.Ready;
+        }
+
+        if (internalName == IPCNames.MappingTheRealm && MappingTheRealm.IsOutdated)
+        {
+            return DependencyState.Outdated;
         }
 
         var plugin = Svc.PluginInterface.InstalledPlugins.FirstOrDefault(x => x.InternalName == internalName);
@@ -216,6 +220,7 @@ internal static class PluginDependenciesUi
     {
         NotInstalled,
         InstalledNotLoaded,
+        Outdated,
         Ready
     }
 

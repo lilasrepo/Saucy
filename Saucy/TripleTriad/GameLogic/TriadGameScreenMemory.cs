@@ -1,4 +1,3 @@
-#nullable disable
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -6,21 +5,14 @@ namespace Saucy.TripleTriad.GameLogic;
 
 public class TriadBoardScanner
 {
-    public enum ETurnState
-    {
-        Waiting,
-        Active
-    }
-
     public class GameState
     {
         public TriadCard[] blueDeck = new TriadCard[5];
         public TriadCard[] board = new TriadCard[9];
         public ETriadCardOwner[] boardOwner = new ETriadCardOwner[9];
-        public TriadCard forcedBlueCard = null;
+        public TriadCard? forcedBlueCard = null;
         public List<TriadGameModifier> mods = [];
         public TriadCard[] redDeck = new TriadCard[5];
-        public ETurnState turnState = ETurnState.Waiting;
     }
 }
 
@@ -48,9 +40,8 @@ public partial class TriadGameScreenMemory
     public TriadGameSolver gameSolver;
 
     public TriadGameSimulationState gameState;
-    private TriadNpc lastScanNpc;
-    private TriadCard[] playerDeckPattern;
-    public int swappedBlueCardIdx;
+    private TriadNpc? lastScanNpc;
+    private TriadCard[]? playerDeckPattern;
 
     public TriadGameScreenMemory()
     {
@@ -60,17 +51,14 @@ public partial class TriadGameScreenMemory
         deckRed = new();
         blueDeckHistory = [];
         bHasSwapRule = false;
-        swappedBlueCardIdx = -1;
         lastScanNpc = null;
     }
     public void ResetSolver()
     {
         var mods = gameSolver.simulation.modifiers.ToList();
-        var specialRules = gameSolver.simulation.specialRules;
         var modFeatures = gameSolver.simulation.modFeatures;
         gameSolver = TriadGameSolver.CreateLive();
         gameSolver.simulation.modifiers.AddRange(mods);
-        gameSolver.simulation.specialRules = specialRules;
         gameSolver.simulation.modFeatures = modFeatures;
     }
 
@@ -82,7 +70,7 @@ public partial class TriadGameScreenMemory
             return updateFlags;
         }
 
-        var bContinuesPrevState = (deckRed.deck == selectedNpc.Deck) && (lastScanNpc == selectedNpc);
+        var bContinuesPrevState = ReferenceEquals(deckRed.deck, selectedNpc.Deck) && (lastScanNpc == selectedNpc);
         if (bContinuesPrevState)
         {
             for (var Idx = 0; Idx < gameState.board.Length; Idx++)
@@ -105,7 +93,6 @@ public partial class TriadGameScreenMemory
             bHasOpenRule = false;
             gameSolver.simulation.modifiers.Clear();
             gameSolver.simulation.modifiers.AddRange(screenGame.mods);
-            gameSolver.simulation.specialRules = ETriadGameSpecialMod.None;
             gameSolver.simulation.modFeatures = TriadGameModifier.EFeature.None;
             foreach (var mod in gameSolver.simulation.modifiers)
             {
@@ -140,7 +127,7 @@ public partial class TriadGameScreenMemory
             bSwapStartChecked = false;
         }
 
-        var bRedDeckChanged = (lastScanNpc != selectedNpc) || !IsDeckMatching(deckRed, screenGame.redDeck) || (deckRed.deck != selectedNpc.Deck);
+        var bRedDeckChanged = (lastScanNpc != selectedNpc) || !IsDeckMatching(deckRed, screenGame.redDeck) || !ReferenceEquals(deckRed.deck, selectedNpc.Deck);
         var bNpcChanged = lastScanNpc != selectedNpc;
         if (bRedDeckChanged)
         {
@@ -192,12 +179,12 @@ public partial class TriadGameScreenMemory
             else if (!bWasNull && bIsNull)
             {
                 bBoardChanged = true;
-                gameState.board[Idx] = null;
+                gameState.board[Idx] = null!;
             }
             else if (!bWasNull && !bIsNull)
             {
                 if (gameState.board[Idx].owner != screenGame.boardOwner[Idx] ||
-                    gameState.board[Idx].card != screenGame.board[Idx])
+                    !ReferenceEquals(gameState.board[Idx].card, screenGame.board[Idx]))
                 {
                     bBoardChanged = true;
                     gameState.board[Idx] = new(screenGame.board[Idx], screenGame.boardOwner[Idx]);
@@ -234,7 +221,7 @@ public partial class TriadGameScreenMemory
             bIsMatching = true;
             for (var Idx = 0; Idx < cards.Length; Idx++)
             {
-                bIsMatching = bIsMatching && (cards[Idx] == deckInstance.cards[Idx]);
+                bIsMatching = bIsMatching && ReferenceEquals(cards[Idx], deckInstance.cards[Idx]);
             }
         }
 

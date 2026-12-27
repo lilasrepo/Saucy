@@ -1,18 +1,22 @@
 using Dalamud.Game.ClientState.Conditions;
+using ECommons;
 using ECommons.GameHelpers;
+using ECommons.Throttlers;
 using Saucy.Cactpot;
 using Saucy.Framework;
 using Saucy.IPC;
-using AgentId = FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentId;
+using System;
 
 namespace Saucy.JumboCactpot;
 
 internal static class JumboCactpotBrokerPath
 {
     private const string BrokerInteractKey = "Saucy.JumboCactpot.BrokerInteract";
+    private const string CashierInteractKey = "Saucy.JumboCactpot.CashierInteract";
 
     private static bool requested;
-    private static uint? activePathTargetBaseId;
+    private static System.Threading.Tasks.Task? path;
+    private const string BrokerPathThrottleKey = "Saucy.JumboCactpot.BrokerPath";
 
     internal static bool IsComplete { get; private set; }
 
@@ -22,11 +26,7 @@ internal static class JumboCactpotBrokerPath
     {
         requested = false;
         IsComplete = false;
-        activePathTargetBaseId = null;
-        if (Vnavmesh.IsInstalled)
-        {
-            Vnavmesh.StopPath();
-        }
+        ReleasePath();
     }
 
     internal static void Request()
@@ -46,9 +46,7 @@ internal static class JumboCactpotBrokerPath
             return;
         }
 
-        // Without vnavmesh the path can never finish; drop the request so YesAlready
-        // is not paused indefinitely via IsActive.
-        if (!Vnavmesh.IsInstalled)
+        if (!MappingTheRealm.IsInstalled)
         {
             Reset();
             return;
@@ -56,8 +54,6 @@ internal static class JumboCactpotBrokerPath
 
         if (Svc.Condition[ConditionFlag.BetweenAreas])
         {
-            // Teleport / zone load: drop the request. Resuming after landing re-locks
-            // YesAlready at the aetheryte even when the player abandoned ticket purchase.
             Reset();
             return;
         }
@@ -84,48 +80,110 @@ internal static class JumboCactpotBrokerPath
             return;
         }
 
-        if (ObjectHelper.HasArrivedAt(npc))
+        if (ObjectHelper.IsInInteractRange(npc))
         {
-            activePathTargetBaseId = null;
-            if (Vnavmesh.IsMoving())
+            ReleasePath();
+
+            if (!TravelMountHelper.TryDismount())
             {
-                Vnavmesh.StopPath();
+                return;
             }
 
-            ObjectHelper.TryInteractWithBaseId(CactpotNpcs.JumboBrokerBaseId, throttleKey: BrokerInteractKey);
+            ObjectHelper.TryInteractWithObject(npc, BrokerInteractKey);
             return;
         }
 
-        if (Vnavmesh.IsMoving() && activePathTargetBaseId == CactpotNpcs.JumboBrokerBaseId)
+        if (path is { IsCompleted: false } || !EzThrottler.Throttle(BrokerPathThrottleKey, 4000))
         {
             return;
         }
 
-        if (Vnavmesh.IsMoving())
-        {
-            Vnavmesh.StopPath();
-        }
-
-        if (ObjectHelper.TryMoveToBaseId(CactpotNpcs.JumboBrokerBaseId))
-        {
-            activePathTargetBaseId = CactpotNpcs.JumboBrokerBaseId;
-        }
+        path = MappingTheRealm.PathToInteractable(Svc.ClientState.TerritoryType, npc.Position, npc.BaseId);
     }
 
     private static void Finish()
     {
-        activePathTargetBaseId = null;
         requested = false;
         IsComplete = true;
-        if (Vnavmesh.IsMoving())
+        ReleasePath();
+    }
+
+    private static void ReleasePath()
+    {
+        if (path is { IsCompleted: false })
         {
-            Vnavmesh.StopPath();
+            MappingTheRealm.Stop();
         }
+
+        path = null;
+    }
+
+    private static System.Threading.Tasks.Task? cashierRoute;
+    private static DateTime? cashierTalkDeadlineUtc;
+
+    internal static System.Threading.Tasks.Task TravelToCashier()
+    {
+        cashierTalkDeadlineUtc = null;
+        cashierRoute = MappingTheRealm.PathToInteractable(144, LayoutPositions.Get(144, CactpotNpcs.CashierBaseId), CactpotNpcs.CashierBaseId);
+        return cashierRoute;
+    }
+
+    internal static void CancelCashierTalk()
+    {
+        cashierRoute = null;
+        cashierTalkDeadlineUtc = null;
+    }
+
+    internal static bool IsGoingToCashier => cashierRoute != null;
+
+    internal static void Abort()
+    {
+        if (cashierRoute is { IsCompleted: false })
+        {
+            MappingTheRealm.Stop();
+        }
+
+        CancelCashierTalk();
+        Reset();
+    }
+
+    internal static bool TryStartCashierTalk()
+    {
+        if (cashierRoute is not { IsCompleted: true } || MappingTheRealm.IsPathing())
+        {
+            return false;
+        }
+
+        cashierTalkDeadlineUtc ??= DateTime.UtcNow.AddSeconds(10);
+        if (!cashierRoute.IsCompletedSuccessfully || DateTime.UtcNow > cashierTalkDeadlineUtc)
+        {
+            CancelCashierTalk();
+            return false;
+        }
+
+        if (GenericHelpers.IsOccupied())
+        {
+            if (!CactpotDialogueHelper.IsTargetingCashier())
+            {
+                return false;
+            }
+
+            CancelCashierTalk();
+            return true;
+        }
+
+        var npc = ObjectHelper.FindNearestByBaseId(CactpotNpcs.CashierBaseId);
+        if (npc != null && ObjectHelper.IsInInteractRange(npc))
+        {
+            ObjectHelper.TryInteractWithObject(npc, CashierInteractKey);
+        }
+
+        return false;
     }
 
     private static bool IsBrokerFlowActive() =>
         ObjectHelper.HasInitiatedDialogue(CactpotNpcs.JumboBrokerScope) ||
-        AgentHelper.IsActive(AgentId.LotteryWeekly);
+        CactpotDialogueHelper.IsJumboInputVisible();
 
     private static bool IsMovementPaused() =>
         TalkHelper.IsVisible() ||

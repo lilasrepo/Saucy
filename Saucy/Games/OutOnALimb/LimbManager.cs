@@ -5,11 +5,47 @@ using ECommons.GameHelpers;
 using ECommons.Throttlers;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Saucy.Framework;
+using Saucy.Resources.Games;
 using System;
 using System.Collections.Generic;
 using static ECommons.GenericHelpers;
-
 namespace Saucy.OutOnALimb;
+
+public class OutOnALimbModule : Module
+{
+    public override string InternalName => ModuleNames.OutOnALimb;
+    public override string Name => "Out on a Limb";
+
+    public override void Enable() =>
+        GoldSaucerArcadeLifecycle.OnModuleEnabled(GoldSaucerArcadeMachine.Limb);
+
+    public override void Disable() =>
+        GoldSaucerArcadeLifecycle.OnModuleDisabled(GoldSaucerArcadeMachine.Limb);
+}
+
+[Serializable]
+public class LimbConfig
+{
+    public LimbDifficulty LimbDifficulty = LimbDifficulty.Titan;
+    public int MinSecondsForAnotherRound = 12;
+    public int Step = 10;
+}
+
+public enum LimbDifficulty
+{
+    Titan, Morbol, Cactuar
+}
+
+public enum HitPower
+{
+    Unobserved, Nothing, Weak, Strong, Maximum
+}
+
+public class HitResult(int cursor, HitPower power)
+{
+    public int Position = cursor;
+    public HitPower Power = power;
+}
 
 public unsafe partial class LimbManager(LimbConfig cfg)
 {
@@ -21,15 +57,7 @@ public unsafe partial class LimbManager(LimbConfig cfg)
     private const uint GoldSaucerTerritoryId = 144;
     private static readonly int[] StartingPoints = [20, 50, 80];
 
-    private static readonly Dictionary<LimbDifficulty, int> Heights = new()
-    {
-        [LimbDifficulty.Titan] = 20, [LimbDifficulty.Morbol] = 40, [LimbDifficulty.Cactuar] = 340
-    };
-
-    private static readonly Dictionary<LimbDifficulty, uint> NodeIDs = new()
-    {
-        [LimbDifficulty.Titan] = 41, [LimbDifficulty.Morbol] = 44, [LimbDifficulty.Cactuar] = 47
-    };
+    private const int HitZoneOffset = 0x2B8;
     private readonly List<HitResult> Results = [];
     public LimbConfig Cfg = cfg;
 
@@ -101,7 +129,7 @@ public unsafe partial class LimbManager(LimbConfig cfg)
     private static IGameObject? FindNearestLimbMachine() =>
         ObjectHelper.FindNearest(
             ArcadeMachineScopes.Limb,
-            ObjectHelper.GetHorizontalEdgeDistance,
+            ObjectHelper.GetMachineDistance,
             static obj => obj.DataId == ArcadeMachineBaseIds.Limb[0] ? 2.5f : 4f);
 
     public static bool IsAnyLimbMachineInRange()
@@ -114,7 +142,7 @@ public unsafe partial class LimbManager(LimbConfig cfg)
             }
 
             var maxDistance = obj.DataId == ArcadeMachineBaseIds.Limb[0] ? 2.5f : 4f;
-            if (ObjectHelper.GetHorizontalEdgeDistance(obj) <= maxDistance)
+            if (ObjectHelper.GetMachineDistance(obj) <= maxDistance)
             {
                 return true;
             }
@@ -146,7 +174,7 @@ public unsafe partial class LimbManager(LimbConfig cfg)
             return;
         }
 
-        DuoLog.Warning("No Out on a Limb machine nearby. Move closer to the machine.");
+        DuoLog.Warning(GamesStrings.NoOutOnALimbMachineNearbyMoveCloserToTheMachine);
         DisableModule();
     }
 
@@ -166,7 +194,7 @@ public unsafe partial class LimbManager(LimbConfig cfg)
     private void Reset()
     {
         Results.Clear();
-        for (var i = 0; i <= 100; i += Cfg.Step)
+        for (var i = 0; i <= 100; i += Math.Max(1, Cfg.Step))
         {
             Results.Add(new(i, HitPower.Unobserved));
         }
@@ -195,9 +223,8 @@ public unsafe partial class LimbManager(LimbConfig cfg)
         return 0;
     }
 
-    private bool SafeClickButtonAimg()
+    private void SafeClickButtonAimg()
     {
-        var ret = false;
         if (TryGetAddonByName<AtkUnitBase>("MiniGameAimg", out var addon) && IsAddonReady(addon))
         {
             var button = addon->GetComponentButtonById(37);
@@ -205,13 +232,10 @@ public unsafe partial class LimbManager(LimbConfig cfg)
             {
                 if (EzThrottler.Throttle("ClickAimgGameButton"))
                 {
-                    ret = true;
                     button->ClickAddonButton(addon);
                 }
             }
         }
-
-        return ret;
     }
 
     private bool SafeClickButtonBotanist(int cursor)
@@ -255,7 +279,7 @@ public unsafe partial class LimbManager(LimbConfig cfg)
                 return;
             }
 
-            if (ArcadeMachineSession.TickPendingShutdown(Machine))
+            if (ArcadeMachineSession.TickPendingShutdown(Machine, IsInActiveMinigame))
             {
                 return;
             }
@@ -265,7 +289,6 @@ public unsafe partial class LimbManager(LimbConfig cfg)
                 HasLimbSessionUi,
                 () => FindNearestLimbMachine() != null);
 
-            // MiniGameBotanist/Aimg can stay open after OccupiedInQuestEvent drops mid-round.
             if (HasLimbSessionUi())
             {
                 RunLimbMinigame();
@@ -290,9 +313,9 @@ public unsafe partial class LimbManager(LimbConfig cfg)
 
             if (!GoldSaucerArcadeRunSession.ShouldContinue(Machine))
             {
-                if (GoldSaucerArcadeRunSession.PlayXTimes(Machine))
+                if (GoldSaucerArcadeRunSession.IsGoalReached(Machine))
                 {
-                    ArcadeMachineSession.RequestShutdown(Machine);
+                    ArcadeMachineSession.RequestShutdown(Machine, goalReached: true);
                 }
 
                 return;
@@ -304,7 +327,7 @@ public unsafe partial class LimbManager(LimbConfig cfg)
             }
 
             if (GoldSaucerArcadeFakeBreak.IsActive(Machine) ||
-                AutoRetainerPause.BlocksArcadeSessions(Machine))
+                AutoRetainerPause.IsBlocking)
             {
                 ArcadeMachineSession.ClearInteractPending(Machine);
                 return;

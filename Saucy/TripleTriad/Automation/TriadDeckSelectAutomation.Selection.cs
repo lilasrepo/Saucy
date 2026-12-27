@@ -1,5 +1,6 @@
 using ECommons.Automation.UIInput;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Saucy.Resources.Optimizer;
 using System;
 namespace Saucy.TripleTriad;
 
@@ -43,7 +44,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
         pendingDeckIndex = listIndex;
         pendingSelectMethod = 0;
         awaitingConfirm = true;
-        TryApplyDeckSelection(addon, profileDeckId, listIndex, 0);
+        TryApplyDeckSelection(addon, profileDeckId, 0);
         return true;
     }
 
@@ -71,7 +72,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
                 continue;
             }
 
-            TriadDeckLog.Print($"[Saucy] Selecting \"{deck.name}\"...");
+            TriadDeckLog.Print(LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.SelectingX), deck.name));
             var profileDeckId = TriadRun.HasOptimizedDeckApplied
                 ? TriadRun.OptimizedDeckSlotId
                 : deck.id;
@@ -79,43 +80,25 @@ internal static unsafe partial class TriadDeckSelectAutomation
             pendingDeckIndex = idx;
             pendingSelectMethod = 0;
             awaitingConfirm = true;
-            TryApplyDeckSelection(addon, profileDeckId, idx, 0);
+            TryApplyDeckSelection(addon, profileDeckId, 0);
             return true;
         }
 
         return false;
     }
 
-    private static void TryApplyDeckSelection(AtkUnitBase* addon, int profileDeckId, int listIndex, int method)
+    private static void TryApplyDeckSelection(AtkUnitBase* addon, int profileDeckId, int method)
     {
         var selectionClosed = false;
         switch (method)
         {
             case 0:
-                if (C.UseSimmedDeck &&
-                    TriadRun.HasOptimizedDeckApplied &&
-                    profileDeckId == TriadRun.OptimizedDeckSlotId)
-                {
-                    selectionClosed = TryFireDeckSelectConfirmCallback(addon, profileDeckId);
-                    if (!selectionClosed)
-                    {
-                        TryFireDeckCallback(addon, 0, profileDeckId);
-                    }
-                }
-                else
-                {
-                    TryClickDeckListRow(addon, listIndex);
-                }
-
+                selectionClosed = TryFireDeckSelectConfirmCallback(addon, profileDeckId);
                 break;
             case 1:
-                TryFireDeckCallback(addon, 1, profileDeckId);
-                break;
             case 2:
-                TryFireDeckCallback(addon, 0, profileDeckId);
-                break;
             case 3:
-                TryFireDeckCallback(addon, 2, profileDeckId);
+                TryFireDeckCallback(addon, profileDeckId);
                 break;
             case 4:
                 selectionClosed = TryClickConfirmButton(addon);
@@ -164,10 +147,10 @@ internal static unsafe partial class TriadDeckSelectAutomation
 
     private static void PrintAttemptMessage(int deck, int listIndex)
     {
-        string message;
+        LocText message;
         if (attemptCount > 0 || AttemptedDeckIndices.Count > 0)
         {
-            message = $"[Saucy] Retrying with deck {deck + 1}...";
+            message = LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.RetryingWithDeckX), deck + 1);
         }
         else if (C.UseSimmedDeck && TriadRun.HasOptimizedDeckApplied)
         {
@@ -178,8 +161,8 @@ internal static unsafe partial class TriadDeckSelectAutomation
             }
 
             message = !string.IsNullOrWhiteSpace(deckName)
-                ? $"[Saucy] Selecting \"{deckName}\" (slot {deck + 1})..."
-                : $"[Saucy] Selecting optimized deck {deck + 1}...";
+                ? LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.SelectingXSlotX), deckName, deck + 1)
+                : LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.SelectingOptimizedDeckX), deck + 1);
         }
         else
         {
@@ -191,8 +174,8 @@ internal static unsafe partial class TriadDeckSelectAutomation
             }
 
             message = !string.IsNullOrWhiteSpace(deckName)
-                ? $"[Saucy] Selecting \"{deckName}\"..."
-                : $"[Saucy] Selecting deck {deck + 1}...";
+                ? LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.SelectingX), deckName)
+                : LocText.Of(OptimizerStrings.ResourceManager, nameof(OptimizerStrings.SelectingDeckX), deck + 1);
         }
 
         if (C.UseSimmedDeck)
@@ -201,73 +184,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
         }
         else
         {
-            Svc.Log.Verbose(message);
-        }
-    }
-
-    private static bool TryClickDeckListRow(AtkUnitBase* addon, int listIndex)
-    {
-        if (listIndex < 0 || listIndex >= uiReaderPrep.cachedState.decks.Count)
-        {
-            return false;
-        }
-
-        var rowAddr = uiReaderPrep.cachedState.decks[listIndex].rootNodeAddr;
-        if (rowAddr == 0)
-        {
-            return false;
-        }
-
-        var rowNode = (AtkResNode*)rowAddr;
-        if (rowNode is null)
-        {
-            return false;
-        }
-
-        if (TryClickComponentButton(rowNode, addon))
-        {
-            return true;
-        }
-
-        var children = GUINodeUtils.GetImmediateChildNodes(rowNode);
-        if (children is null)
-        {
-            return false;
-        }
-
-        foreach (var child in children)
-        {
-            if (TryClickComponentButton(child, addon))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool TryClickComponentButton(AtkResNode* node, AtkUnitBase* addon)
-    {
-        if (node is null)
-        {
-            return false;
-        }
-
-        var button = node->GetAsAtkComponentButton();
-        if (button is null || !button->IsEnabled || button->AtkResNode is null || !button->AtkResNode->IsVisible())
-        {
-            return false;
-        }
-
-        try
-        {
-            button->ClickAddonButton(addon);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Svc.Log.Verbose(ex, "[TriadAutomator] Deck row button click failed");
-            return false;
+            Svc.Log.Verbose(message.English);
         }
     }
 }

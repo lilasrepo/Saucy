@@ -66,30 +66,6 @@ public class GameUIParser
         return matchOb;
     }
 
-    public TriadCard? ParseCardByGridLocation(int pageIdx, int cellIdx, int filterMode, bool markFailed = true)
-    {
-        var matchInfoOb = GameCardDB.Get().FindByGridLocationAnyFilter(pageIdx, cellIdx, filterMode);
-        if (matchInfoOb != null)
-        {
-            var matchOb = cards.FindById(matchInfoOb.CardId);
-            if (matchOb != null)
-            {
-                return matchOb;
-            }
-
-            if (markFailed)
-            {
-                OnFailedCard($"page:{pageIdx}, cell:{cellIdx}, mode:{filterMode}, id:{matchInfoOb.CardId}");
-            }
-        }
-        else if (markFailed)
-        {
-            OnFailedCard($"page:{pageIdx}, cell:{cellIdx}, mode:{filterMode}");
-        }
-
-        return null;
-    }
-
     public void OnFailedCard(string desc)
     {
         Svc.Log.Error($"failed to match card: {desc}");
@@ -179,6 +155,11 @@ public class GameUIParser
 
     public TriadNpc? ParseNpcNameStart(string desc, bool markFailed = true)
     {
+        if (TriadTargetNpc.FromWorldTarget() is { } targetNpc)
+        {
+            return targetNpc;
+        }
+
         var matchPattern = (desc.Length > PartialNpcNameLength) ? desc[..PartialNpcNameLength] : desc;
 
         var matchOb = npcs.FindByNameStart(matchPattern);
@@ -196,6 +177,11 @@ public class GameUIParser
         if (trimmed.Length == 0)
         {
             return null;
+        }
+
+        if (TriadTargetNpc.FromWorldTarget() is { } targetNpc)
+        {
+            return targetNpc;
         }
 
         var matchOb = npcs.Find(trimmed) ??

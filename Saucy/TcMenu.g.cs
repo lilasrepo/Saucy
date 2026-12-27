@@ -10,7 +10,7 @@ internal static class TcMenu
     private static readonly string[][] Texts =
     {
         new[] { "Punchline", "When working for MGP is too much effort.", "自動玩金碟遊樂園的小遊戲。" },
-        new[] { "Description", "Automates certain Gold Saucer mini-games.", "自動進行部分金碟遊樂園小遊戲。" },
+        new[] { "Description", "Automates Gold Saucer games: Triple Triad, GATEs, the arcade machines, Chocobo Racing and Breeding, Doman Mahjong, Keybound Brawler, and Mini and Jumbo Cactpot. Tracks your MGP and stats.", "自動進行金碟遊樂園的遊戲：九宮幻卡、GATE、遊戲機台、陸行鳥競速與繁殖、多瑪方城戰、仙人微彩與仙人仙彩等，並統計獲得的金碟幣。" },
     };
 
     private static readonly string?[] Original = new string?[Texts.Length];

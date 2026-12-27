@@ -1,4 +1,4 @@
-using FFXIVClientStructs.FFXIV.Component.GUI;
+using Saucy.Resources.Chat;
 using System;
 using System.Collections.Generic;
 using static ECommons.GenericHelpers;
@@ -14,15 +14,11 @@ internal static unsafe partial class TriadDeckSelectAutomation
     private const int DeckSelectBoardDismissDelayFrames = 15;
     private const int DeckSelectPostOptimizerCooldownFrames = TriadSession.DeckSelectPostProfileWriteFrames;
     private const int MaxDeckSelectMethods = 5;
+    private const uint RecommendedDeckButtonId = 3;
 
     private static readonly uint[] DeckSelectConfirmButtonIds =
     [
         5, 1
-    ];
-
-    private static readonly uint[] DeckSelectRecommendedButtonIds =
-    [
-        0, 2, 4
     ];
 
     private static readonly HashSet<int> AttemptedDeckIndices = [];
@@ -34,6 +30,8 @@ internal static unsafe partial class TriadDeckSelectAutomation
     private static int pendingProfileDeckId = -1;
     private static int pendingSelectMethod;
     private static bool awaitingConfirm;
+    private static bool recommendedClicked;
+    private static int recommendedAttempts;
     private static bool forceDismissedForMatch;
     private static int boardDismissFrames;
     private static int boardVisibleFrames;
@@ -69,8 +67,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
             return false;
         }
 
-        var cardFarmActive = TriadCardFarmSession.IsModeActive() && TriadCardFarmSession.HasPendingDrops();
-        if (!TriadRunSession.ShouldContinue() && !cardFarmActive)
+        if (!TriadRunSession.ShouldContinue())
         {
             return false;
         }
@@ -141,8 +138,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
 
             boardVisibleFrames = 0;
 
-            var cardFarmActive = TriadCardFarmSession.IsModeActive() && TriadCardFarmSession.HasPendingDrops();
-            if (!TriadRunSession.ShouldContinue() && !cardFarmActive)
+            if (!TriadRunSession.ShouldContinue())
             {
                 TryCloseDeckSelectGracefully(addon);
                 if (IsDeckSelectAddonPresent())
@@ -212,7 +208,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
                 if (pendingSelectMethod + 1 < MaxDeckSelectMethods)
                 {
                     pendingSelectMethod++;
-                    TryApplyDeckSelection(addon, pendingProfileDeckId, pendingDeckIndex, pendingSelectMethod);
+                    TryApplyDeckSelection(addon, pendingProfileDeckId, pendingSelectMethod);
                     framesSinceAttempt = DeckSelectRetryCooldownFrames;
                     if (IsSelectionComplete())
                     {
@@ -239,17 +235,6 @@ internal static unsafe partial class TriadDeckSelectAutomation
                 return;
             }
 
-            if (attemptCount >= MaxDeckSelectAttemptsPerScreen)
-            {
-                if (attemptCount == MaxDeckSelectAttemptsPerScreen)
-                {
-                    Svc.Chat.PrintError("[Saucy] Could not select a deck automatically. Pick one manually.");
-                    attemptCount++;
-                }
-
-                return;
-            }
-
             if (!IsAddonReady(addon))
             {
                 return;
@@ -257,27 +242,21 @@ internal static unsafe partial class TriadDeckSelectAutomation
 
             uiReaderPrep.RefreshDeckSelectList((nint)addon);
 
-            if (!C.UseSimmedDeck && C.SelectedDeckIndex == Configuration.GameRecommendedDeckIndex)
+            if (recommendedClicked ||
+                (!C.UseSimmedDeck && C.SelectedDeckIndex == Configuration.GameRecommendedDeckIndex))
             {
-                if (attemptCount < MaxDeckSelectAttemptsPerScreen)
+                TickGameRecommendedDeck(addon);
+                return;
+            }
+
+            if (attemptCount >= MaxDeckSelectAttemptsPerScreen)
+            {
+                if (C.UseSimmedDeck && TriadRun.IsDeckSelectPrepBlocking(C.UseSimmedDeck))
                 {
-                    if (TrySelectGameRecommendedDeck(addon))
-                    {
-                        attemptCount++;
-                        framesSinceAttempt = DeckSelectRetryCooldownFrames;
-                    }
-                    else
-                    {
-                        attemptCount++;
-                        framesSinceAttempt = DeckSelectRetryCooldownFrames;
-                        if (attemptCount == MaxDeckSelectAttemptsPerScreen)
-                        {
-                            Svc.Chat.PrintError(
-                                "[Saucy] Could not use game recommended deck. Pick a deck manually or try another option.");
-                        }
-                    }
+                    return;
                 }
 
+                TickGameRecommendedDeck(addon);
                 return;
             }
 
@@ -316,6 +295,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
                 AttemptedDeckIndices,
                 out var deck))
             {
+                TickGameRecommendedDeck(addon);
                 return;
             }
 
@@ -331,7 +311,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
 
             if (!TriadRun.TryResolveDeckListIndex(deck, out var resolvedListIndex))
             {
-                Svc.Chat.PrintError($"[Saucy] Could not find deck {deck + 1} in the selection list.");
+                Svc.Chat.PrintError(Loc.Format(ChatStrings.CouldNotFindDeckXInTheSelectionList, deck + 1));
                 AttemptedDeckIndices.Add(deck);
                 attemptCount++;
                 return;
@@ -343,7 +323,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
             pendingDeckIndex = resolvedListIndex;
             pendingSelectMethod = 0;
             awaitingConfirm = true;
-            TryApplyDeckSelection(addon, deck, resolvedListIndex, 0);
+            TryApplyDeckSelection(addon, deck, 0);
             framesSinceAttempt = DeckSelectRetryCooldownFrames;
         }
         catch (Exception ex)
@@ -364,9 +344,11 @@ internal static unsafe partial class TriadDeckSelectAutomation
         attemptCount = 0;
         framesSinceAttempt = 0;
         FramesOpen = 0;
+        recommendedClicked = false;
+        recommendedAttempts = 0;
     }
 
-    public static void PrepareRetryWithOptimizedDeck(int deckId)
+    public static void PrepareRetryWithOptimizedDeck()
     {
         if (!TriadRunSession.ShouldContinue() || !TriadUiState.IsPrepDeckSelectVisible())
         {
@@ -387,50 +369,10 @@ internal static unsafe partial class TriadDeckSelectAutomation
         ClearPending();
         AttemptedDeckIndices.Clear();
         attemptCount = 0;
+        recommendedClicked = false;
+        recommendedAttempts = 0;
         framesSinceAttempt = DeckSelectPostOptimizerCooldownFrames;
         TriadRun.BeginDeckSelectPostWriteCooldown();
-    }
-
-    private static void TickBoardVisibleRecoverDeck(AtkUnitBase* addon)
-    {
-        boardDismissFrames++;
-
-        if (!addon->IsVisible)
-        {
-            try
-            {
-                addon->IsVisible = true;
-                addon->Update(0);
-            }
-            catch (Exception ex)
-            {
-                Svc.Log.Verbose(ex, "[TriadAutomator] Could not re-show deck select for recovery");
-            }
-        }
-
-        if (pendingProfileDeckId >= 0 && pendingDeckIndex >= 0)
-        {
-            TryApplyDeckSelection(addon, pendingProfileDeckId, pendingDeckIndex, pendingSelectMethod);
-        }
-        else if (IsAddonReady(addon))
-        {
-            uiReaderPrep.RefreshDeckSelectList((nint)addon);
-            if (C.UseSimmedDeck && TrySelectPreferredProfileDeck(addon))
-            {
-                framesSinceAttempt = DeckSelectRetryCooldownFrames;
-            }
-            else if (C.UseSimmedDeck && TriadRun.ShouldTryVisibleSaucyDeckRowSelect() && TrySelectVisibleSaucyDeck(addon))
-            {
-                framesSinceAttempt = DeckSelectRetryCooldownFrames;
-            }
-        }
-
-        TryCloseDeckSelectGracefully(addon);
-
-        if (boardDismissFrames == DeckSelectBoardVisibleMaxFrames)
-        {
-            Svc.Chat.PrintError("[Saucy] Match started without a deck. Confirm deck selection manually.");
-        }
     }
 
     internal static bool IsBoardHandsPopulated()

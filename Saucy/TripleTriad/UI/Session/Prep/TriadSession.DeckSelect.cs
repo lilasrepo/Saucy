@@ -130,17 +130,7 @@ public partial class TriadSession
             return false;
         }
 
-        string? targetName = null;
-        if (profileGS != null && !profileGS.HasErrors)
-        {
-            var profileDecks = profileGS.GetPlayerDecks();
-            if (profileDecks != null && profileDeckId >= 0 && profileDeckId < profileDecks.Length)
-            {
-                targetName = profileDecks[profileDeckId]?.name;
-            }
-        }
-
-        targetName ??= GetExpectedSaucyDeckName();
+        var targetName = GetProfileDeckName(profileDeckId) ?? GetExpectedSaucyDeckName();
 
         if (!string.IsNullOrWhiteSpace(targetName))
         {
@@ -215,7 +205,7 @@ public partial class TriadSession
                 return false;
             }
 
-            if (IsDeckOptimizerBlockedByNavmesh())
+            if (IsDeckOptimizerBlockedByNavigation())
             {
                 return true;
             }
@@ -370,18 +360,7 @@ public partial class TriadSession
 
     private bool IsProfileDeckComplete(int deckId)
     {
-        if (profileGS == null || profileGS.HasErrors)
-        {
-            return false;
-        }
-
-        var profileDecks = profileGS.GetPlayerDecks();
-        if (profileDecks == null || deckId < 0 || deckId >= profileDecks.Length)
-        {
-            return false;
-        }
-
-        var deck = profileDecks[deckId];
+        var deck = GetProfileDeck(deckId);
         if (deck == null)
         {
             return false;
@@ -418,27 +397,8 @@ public partial class TriadSession
             }
         }
 
-        if (IsProfileDeckComplete(deckId))
-        {
-            return true;
-        }
-
-        if (IsProfileDeckSelectable(deckId))
-        {
-            return true;
-        }
-
-        return false;
+        return IsProfileDeckComplete(deckId);
     }
 
-    private bool IsProfileDeckSelectable(int deckId)
-    {
-        if (profileGS == null || profileGS.HasErrors)
-        {
-            return false;
-        }
-
-        var profileDecks = profileGS.GetPlayerDecks();
-        return profileDecks != null && deckId >= 0 && deckId < profileDecks.Length && profileDecks[deckId] != null;
-    }
+    private bool IsProfileDeckSelectable(int deckId) => GetProfileDeck(deckId) != null;
 }

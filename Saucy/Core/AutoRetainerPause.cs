@@ -3,11 +3,12 @@ using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
 using ECommons.Automation;
 using ECommons.GameHelpers;
+using ECommons.Throttlers;
 using ECommons.UIHelpers.AddonMasterImplementations;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using Saucy.CuffACur;
 using Saucy.Framework;
 using Saucy.IPC;
+using Saucy.Resources.Chat;
 using System;
 using static ECommons.GenericHelpers;
 using Callback = ECommons.Automation.Callback;
@@ -15,8 +16,10 @@ namespace Saucy;
 
 internal static unsafe class AutoRetainerPause
 {
-    // Placed summoning bell furnishing (HousingEventObject BaseId 196630).
     private const uint SummoningBellBaseId = 196630;
+
+    // City summoning bells
+    public static readonly uint[] CityBellBaseIds = [2000401, 2000441];
     private const float BellInteractRange = 6f;
     private const int HandlingTimeoutSeconds = 120;
 
@@ -40,33 +43,29 @@ internal static unsafe class AutoRetainerPause
 
     public static bool IsHandling { get; private set; }
 
-    public static bool IsBlocking =>
-        IsHandling || (C.PauseForAutoRetainer && IsRetainerPauseArmed());
+    public static bool IsBlocking => IsHandling || RetainerBellTrip.IsActive;
 
     public static bool HasBellInRange() => FindNearbySummoningBell() != null;
 
-    public static bool BlocksArcadeSessions(GoldSaucerArcadeMachine machine) => IsBlocking;
-
     public static void Tick()
     {
-        if (!C.PauseForAutoRetainer || !AutoRetainerIpc.IsInstalled)
-        {
-            Reset(forceStopAutoRetainer: IsHandling);
-            return;
-        }
-
-        if (IsHandling)
-        {
-            TickHandling();
-            return;
-        }
-
-        if (!IsRetainerPauseArmed() || !IsArcadeAutomationActive())
+        if (!IsHandling)
         {
             return;
         }
 
-        if (IsBlockingActiveGameplay())
+        if (!AutoRetainerIpc.IsInstalled)
+        {
+            Reset(forceStopAutoRetainer: true);
+            return;
+        }
+
+        TickHandling();
+    }
+
+    public static void BeginAtBell()
+    {
+        if (IsHandling || !AutoRetainerIpc.IsInstalled)
         {
             return;
         }
@@ -74,10 +73,13 @@ internal static unsafe class AutoRetainerPause
         BeginHandling();
     }
 
-    private static bool IsRetainerPauseArmed() =>
-        HasBellInRange() &&
-        AutoRetainerIpc.AreAnyRetainersReady() &&
-        !AutoRetainerIpc.IsBusyNow();
+    public static void Stop()
+    {
+        if (IsHandling && Svc.Framework.IsInFrameworkUpdateThread)
+        {
+            Reset(forceStopAutoRetainer: true);
+        }
+    }
 
     private static void BeginHandling()
     {
@@ -87,17 +89,28 @@ internal static unsafe class AutoRetainerPause
         autoRetainerBusySeen = false;
         closingUi = false;
         handlingStartedUtc = DateTime.UtcNow;
-
-        Svc.Chat.Print("[Saucy] Pausing arcade automation — retainers ready at nearby bell.");
     }
 
     private static void TickHandling()
     {
-        var elapsed = DateTime.UtcNow - handlingStartedUtc;
-        if (elapsed.TotalSeconds > HandlingTimeoutSeconds)
+        if (AutoRetainerIpc.IsBusyNow() && !closingUi)
         {
-            Svc.Chat.Print("[Saucy] AutoRetainer pause timed out; resuming automation.");
-            Reset(forceStopAutoRetainer: true);
+            handlingStartedUtc = DateTime.UtcNow;
+        }
+
+        if ((DateTime.UtcNow - handlingStartedUtc).TotalSeconds > HandlingTimeoutSeconds)
+        {
+            Svc.Chat.Print(ChatStrings.AutoRetainerPauseTimedOutResumingAutomation);
+            if (closingUi || !bellInteracted)
+            {
+                Reset(forceStopAutoRetainer: true);
+                return;
+            }
+
+            // Closing a retainer's menu reopens the list, so closing each window once left the player at the bell.
+            autoRetainerBusySeen = true;
+            handlingStartedUtc = DateTime.UtcNow;
+            TickClosingUi();
             return;
         }
 
@@ -112,8 +125,7 @@ internal static unsafe class AutoRetainerPause
             return;
         }
 
-        // Same as AutoDuty: enable AutoRetainer at the bell so users don't need expert OpenBell settings.
-        if (!autoRetainerEnableSent &&
+        if (!closingUi && !autoRetainerEnableSent &&
             Svc.Condition[ConditionFlag.OccupiedSummoningBell] &&
             AutoRetainerIpc.AreAnyRetainersReady())
         {
@@ -127,7 +139,15 @@ internal static unsafe class AutoRetainerPause
             autoRetainerBusySeen = true;
         }
 
-        if (autoRetainerBusySeen && !AutoRetainerIpc.IsBusyNow())
+        // As AutoDuty does: AutoRetainer can stop with retainers left, so it is started again instead of waiting out the timeout.
+        if (autoRetainerBusySeen && !closingUi && !AutoRetainerIpc.IsBusyNow() && AutoRetainerIpc.AreAnyRetainersReady() &&
+            EzThrottler.Throttle("Saucy.AutoRetainer.Restart", 5000))
+        {
+            Chat.ExecuteCommand("/autoretainer e");
+        }
+
+        // AutoRetainer is briefly idle between retainers; without the ready check the bell closed with retainers left.
+        if (closingUi || autoRetainerBusySeen && !AutoRetainerIpc.IsBusyNow() && !AutoRetainerIpc.AreAnyRetainersReady())
         {
             TickClosingUi();
         }
@@ -152,7 +172,7 @@ internal static unsafe class AutoRetainerPause
             Player.Interactable &&
             !Svc.Condition[ConditionFlag.OccupiedSummoningBell])
         {
-            Svc.Chat.Print("[Saucy] AutoRetainer finished; resuming automation.");
+            Svc.Chat.Print(ChatStrings.AutoRetainerFinishedResumingAutomation);
             Reset(forceStopAutoRetainer: true);
         }
     }
@@ -251,9 +271,12 @@ internal static unsafe class AutoRetainerPause
         if (forceStopAutoRetainer)
         {
             Svc.Targets.Target = null;
-            while (TryCloseRetainerUiStep())
+            foreach (var name in RetainerAddonsToClose)
             {
-                // Best-effort close on reset/timeout.
+                if (TryGetAddonByName<AtkUnitBase>(name, out var addon) && addon->IsVisible)
+                {
+                    TryDismissAddon(addon, name);
+                }
             }
 
             DisableAutoRetainer();
@@ -265,13 +288,6 @@ internal static unsafe class AutoRetainerPause
         autoRetainerBusySeen = false;
         closingUi = false;
     }
-
-    private static bool IsArcadeAutomationActive() =>
-        CuffACurAutomation.IsEnabled ||
-        GoldSaucerArcadeMachineHelper.IsEnabled(GoldSaucerArcadeMachine.Limb);
-
-    private static bool IsBlockingActiveGameplay() =>
-        CuffACurAutomation.IsInActiveMinigame || P.LimbManager.IsInActiveMinigame;
 
     private static IGameObject? FindNearbySummoningBell()
     {
@@ -299,5 +315,6 @@ internal static unsafe class AutoRetainerPause
     }
 
     private static bool IsSummoningBell(IGameObject obj) =>
-        obj.ObjectKind == ObjectKind.Housing && obj.DataId == SummoningBellBaseId;
+        (obj.ObjectKind == ObjectKind.Housing && obj.DataId == SummoningBellBaseId) ||
+        (obj.ObjectKind == ObjectKind.EventObj && Array.IndexOf(CityBellBaseIds, obj.DataId) >= 0);
 }

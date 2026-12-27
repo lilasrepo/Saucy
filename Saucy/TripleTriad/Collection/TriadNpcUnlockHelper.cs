@@ -1,4 +1,5 @@
 using Lumina.Excel.Sheets;
+using Saucy.Resources.Chat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,6 +15,8 @@ internal static class TriadNpcUnlockHelper
         Announce
     }
 
+    private const byte AnyQuestJoin = 2;
+
     private static readonly TimeSpan AnnounceThrottle = TimeSpan.FromSeconds(30);
     private static string? lastAnnouncedReason;
     private static DateTime lastAnnouncedUtc;
@@ -21,7 +24,7 @@ internal static class TriadNpcUnlockHelper
     public static bool IsUnlocked(TriadNpc? npc, out string reason)
     {
         reason = string.Empty;
-        if (npc == null)
+        if (npc == null || TriadGenericOpponent.HasUnknownDeck(npc))
         {
             return true;
         }
@@ -32,9 +35,10 @@ internal static class TriadNpcUnlockHelper
             return false;
         }
 
-        if (!AreUnlockQuestsComplete(info, out var incompleteQuests))
+        var missingQuests = GetMissingQuests(info, out var needsOnlyOne);
+        if (missingQuests.Count > 0)
         {
-            reason = FormatLockedMessageAnyOf(npc.Name, incompleteQuests);
+            reason = FormatLockedMessage(npc.Name, missingQuests, needsOnlyOne);
             return false;
         }
 
@@ -80,96 +84,43 @@ internal static class TriadNpcUnlockHelper
     public static string? TryGetTooltipLine(TriadNpc? npc) =>
         npc == null || IsUnlocked(npc, out var reason) ? null : reason;
 
-    public static bool IsUnlockRequirementSatisfied(GameNpcInfo? info) =>
-        info != null && AreUnlockQuestsComplete(info, out var _);
+    public static uint GetMissingQuest(GameNpcInfo info) =>
+        GetMissingQuests(info, out _).FirstOrDefault();
 
-    public static string FormatLockedMessage(string npcName, uint incompleteQuestId, string? incompleteQuestName) =>
-        $"[Saucy] {npcName}'s Triple Triad isn't unlocked yet — complete {FormatQuestLabel(incompleteQuestId, incompleteQuestName)} first.";
+    public static string? GetQuestName(uint questId) =>
+        Svc.Data.GetExcelSheet<Quest>().GetRowOrDefault(questId)?.Name.ToString();
 
-    public static string FormatLockedMessageAnyOf(string npcName, IReadOnlyList<(uint QuestId, string? QuestName)> quests)
+    private static string FormatLockedMessage(string npcName, List<uint> missingQuests, bool needsOnlyOne)
     {
-        if (quests.Count == 0)
-        {
-            return $"[Saucy] {npcName}'s Triple Triad isn't unlocked yet.";
-        }
-
-        if (quests.Count == 1)
-        {
-            return FormatLockedMessage(npcName, quests[0].QuestId, quests[0].QuestName);
-        }
-
-        var labels = string.Join(", ", quests.Select(q => FormatQuestLabel(q.QuestId, q.QuestName)));
-        return $"[Saucy] {npcName}'s Triple Triad isn't unlocked yet — complete one of: {labels}.";
+        var labels = string.Join(ChatStrings.Text, missingQuests.Select(questId => FormatQuestLabel(questId, GetQuestName(questId))));
+        return Loc.Format(needsOnlyOne ? ChatStrings.XSTripleTriadIsnTUnlockedYetCompleteOneOfX : ChatStrings.XSTripleTriadIsnTUnlockedYetCompleteXFirst, npcName, labels);
     }
 
-    public static string FormatCouldNotVerifyMessage(string npcName) =>
-        $"[Saucy] Could not verify Triple Triad unlock for {npcName}.";
+    private static string FormatCouldNotVerifyMessage(string npcName) =>
+        Loc.Format(ChatStrings.CouldNotVerifyTripleTriadUnlockForX, npcName);
 
     public static string FormatNavigationInteractAbortMessage(TriadNpc? npc) =>
-        $"[Saucy] Triple Triad is not available with {npc?.Name ?? "this NPC"} (unlocked yet?). Aborting.";
+        Loc.Format(ChatStrings.TripleTriadIsNotAvailableWithXUnlockedYetAborting,
+            npc?.Name ?? ChatStrings.ThisNPC);
 
-    public static string FormatQuestLabel(uint questId, string? questName) =>
-        string.IsNullOrEmpty(questName) ? $"quest #{questId}" : $"\"{questName}\"";
+    private static string FormatQuestLabel(uint questId, string? questName) =>
+        string.IsNullOrEmpty(questName) ? Loc.Format(ChatStrings.QuestX, questId) : Loc.Format(ChatStrings.X, questName);
 
     private static bool TryResolveGameNpcInfo(TriadNpc npc, out GameNpcInfo info) =>
         GameNpcDB.Get().mapNpcs.TryGetValue(npc.Id, out info!);
 
-    private static bool AreUnlockQuestsComplete(
-        GameNpcInfo info,
-        out List<(uint QuestId, string? QuestName)> incompleteQuests)
+    private static List<uint> GetMissingQuests(GameNpcInfo info, out bool needsOnlyOne)
     {
-        incompleteQuests = [];
-
-        if (TriadMemoryReads.IsNpcUnlockedByProgress(info))
+        needsOnlyOne = false;
+        if (TriadMemoryReads.TryIsNpcBeatenOnce(info.triadId) ||
+            Svc.Data.GetExcelSheet<TriadNpcSheet>().GetRowOrDefault((uint)info.triadId) is not { } row)
         {
-            return true;
+            return [];
         }
 
-        var sheet = Svc.Data.GetExcelSheet<TriadNpcSheet>();
-        if (sheet != null && info.triadId > 0)
-        {
-            var row = sheet.GetRowOrDefault((uint)info.triadId);
-            if (row != null)
-            {
-                var prerequisites = new List<uint>();
-                foreach (var questRef in row.Value.PreviousQuest)
-                {
-                    if (questRef.RowId == 0)
-                    {
-                        continue;
-                    }
-
-                    prerequisites.Add(questRef.RowId);
-                    if (TriadMemoryReads.IsQuestCompleteOrUnneeded(questRef.RowId))
-                    {
-                        return true;
-                    }
-                }
-
-                if (prerequisites.Count > 0)
-                {
-                    var questSheet = Svc.Data.GetExcelSheet<Quest>();
-                    foreach (var questId in prerequisites)
-                    {
-                        incompleteQuests.Add((questId, questSheet?.GetRowOrDefault(questId)?.Name.ToString()));
-                    }
-
-                    return false;
-                }
-            }
-        }
-
-        if (info.UnlockQuestId == 0)
-        {
-            return true;
-        }
-
-        if (TriadMemoryReads.IsQuestCompleteOrUnneeded(info.UnlockQuestId))
-        {
-            return true;
-        }
-
-        incompleteQuests.Add((info.UnlockQuestId, info.UnlockQuestName));
-        return false;
+        needsOnlyOne = row.PreviousQuestJoin == AnyQuestJoin;
+        var quests = row.PreviousQuest.Select(static quest => quest.RowId).Where(static questId => questId != 0).ToList();
+        var missing = quests.Where(static questId => !TriadMemoryReads.IsQuestCompleteOrUnneeded(questId)).ToList();
+        return needsOnlyOne && missing.Count < quests.Count ? [] : missing;
     }
 }

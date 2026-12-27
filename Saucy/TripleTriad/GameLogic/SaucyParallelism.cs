@@ -6,8 +6,7 @@ namespace Saucy.TripleTriad.GameLogic;
 
 internal static class SaucyParallelism
 {
-    private const int LiveRolloutWorkers = 2000;
-    private const int BackgroundRolloutWorkers = 2000;
+    public const int RolloutWorkerCount = 2000;
 
     private static readonly object EvalSync = new();
     private static readonly Lazy<bool> isWineHost = new(Util.IsWine);
@@ -17,9 +16,6 @@ internal static class SaucyParallelism
     public static bool IsWineHost => isWineHost.Value;
 
     public static int LogicalProcessorCount => Environment.ProcessorCount;
-
-    public static int RolloutWorkerCount =>
-        TriadUiState.IsBoardVisible() ? LiveRolloutWorkers : BackgroundRolloutWorkers;
 
     public static ParallelOptions RolloutParallelOptions => new()
     {
@@ -76,10 +72,7 @@ internal static class SaucyParallelism
         }
     }
 
-    // Wine routes thread suspension through the separate wineserver process; saturating
-    // every host core with solver threads starves it mid-GC-suspend and crashes the game.
-    // Under Wine every thread count is clamped to half the logical cores, including explicit
-    // user settings: an over-high slider value would otherwise bypass the cap and crash.
+    // Wine suspends threads via wineserver; saturating every core starves it and crashes the game, so all thread counts are capped under Wine.
     private static int CapForWine(int threads) =>
         IsWineHost ? Math.Min(threads, Math.Max(1, LogicalProcessorCount / 2)) : threads;
 

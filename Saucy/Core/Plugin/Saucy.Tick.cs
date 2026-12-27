@@ -1,6 +1,9 @@
-using Saucy.CuffACur;
+using Dalamud.Game.ClientState.Conditions;
+using ECommons.Throttlers;
+using Saucy.Arcade;
 using Saucy.Framework;
 using Saucy.IPC;
+using Saucy.KeyboundBrawler;
 using System;
 namespace Saucy;
 
@@ -11,7 +14,14 @@ public sealed partial class Saucy
         try
         {
             SubscriptionManager.Subscribe();
-            YesAlready.SyncForGameActivity(GoldSaucerGameActivity.IsAnyGamePlaying());
+            PersonalSpace.TrackMovement();
+            var playing = GoldSaucerGameActivity.IsAnyGamePlaying();
+            YesAlready.SyncForGameActivity(playing);
+            if (playing || TriadRunSession.ModuleEnabled || GoldSaucerGateRunner.IsRunning)
+            {
+                ResetInactivityTimers();
+            }
+
             TriadOptimizedDeckCacheStore.TickCharacter();
             TriadMapNavigation.Tick();
 
@@ -29,22 +39,40 @@ public sealed partial class Saucy
             }
 
             UpdateTriadAutoOpen();
-            GoldSaucerDutyFinderDefer.Tick();
+            UpdateKeyboundAutoOpen();
+            TickDutyFinderDefer();
             AutoRetainerPause.Tick();
+            RetainerBellTrip.Tick();
+            TryStartArcadeBellTrip();
+            GoldSaucerGateRunner.Tick();
+            TriadBattlehallCup.Tick();
+            TriadCardTour.Tick();
+            TriadCupPrize.Tick();
+            TriadSpareCards.Tick();
+            Verminion.VerminionRun.Tick();
+            ChocoboBreeding.BreedingRun.Tick();
+            ChocoboBreeding.StableErrand.Tick();
+            GoldSaucerGateTimeline.Tick();
 
             if (C.UseSimmedDeck && TriadRun.ShouldBuildOptimizedDeck())
             {
-                TriadRun.SyncDeckOptimizerPauseForVnavmesh();
+                TriadRun.SyncDeckOptimizerBackgroundPause();
                 TriadDeckOptimizerJobs.Tick();
-                if (!Vnavmesh.ShouldDeferDeckOptimizerWork())
+                if (!MappingTheRealm.ShouldDeferDeckOptimizerWork())
                 {
                     TriadRun.TickWorldTargetDeckOptimizer();
                 }
             }
 
-            if (CuffACurAutomation.IsEnabled)
+            // Away from the machine the games' own checks would switch them off for a missing machine.
+            if (RetainerBellTrip.IsAway && GoldSaucerArcadeMachineHelper.AnyEnabled())
             {
-                CuffACurAutomation.RunModule();
+                return;
+            }
+
+            if (ArcadePlayer.FindEnabled() is { } player)
+            {
+                player.RunModule();
                 return;
             }
 
@@ -53,6 +81,14 @@ public sealed partial class Saucy
                 P.LimbManager.RunModule();
                 return;
             }
+
+            if (GoldSaucerArcadeMachineHelper.IsEnabled(GoldSaucerArcadeMachine.Miner))
+            {
+                P.MinerManager.RunModule();
+                return;
+            }
+
+            TriadCardAutoRegister.Tick();
 
             if (TriadDialogueSkip.ShouldRun())
             {
@@ -68,19 +104,14 @@ public sealed partial class Saucy
 
                     if (TriadRunSession.CanFinalize())
                     {
-                        if (TriadCardFarmSession.HasPendingDrops() &&
-                            (TriadCardFarmSession.IsModeActive() || TriadCardFarmSession.SessionActive))
-                        {
-                            return;
-                        }
-
                         if (TriadDialogueSkip.IsBlockingTriadSessionEnd())
                         {
                             TalkHelper.TryAdvance("Saucy.TriadTalk");
                         }
                         else
                         {
-                            if (C.PlaySound && TriadRunSession.ShouldPlayRunCompleteSound())
+                            var isFinished = !GoldSaucerGateRunner.IsRunning && !TriadCardTour.IsRunning && !TriadBattlehallCup.IsRunning && TriadRunSession.IsFinishedRun;
+                            if (C.PlaySound && isFinished)
                             {
                                 PlaySound();
                             }
@@ -92,7 +123,7 @@ public sealed partial class Saucy
                             TriadRunSession.NumberOfTimes = TriadRunSession.SessionInitialPlayCount;
                             TriadRematchAutomation.ClearRematchPending();
 
-                            if (C.LogOutAfterTriadRun)
+                            if (C.LogOutAfterTriadRun && isFinished)
                             {
                                 ScheduleLogout();
                             }
@@ -109,6 +140,20 @@ public sealed partial class Saucy
         {
             Svc.Log.Error(ex, "bot update failed");
         }
+    }
+
+    // Saucy plays through game data, not input, so duties (Open Tournament) would expel the player as inactive.
+    private static unsafe void ResetInactivityTimers()
+    {
+        var module = FFXIVClientStructs.FFXIV.Client.UI.Misc.InputTimerModule.Instance();
+        if (module == null)
+        {
+            return;
+        }
+
+        module->AfkTimer = 0;
+        module->ContentInputTimer = 0;
+        module->InputTimer = 0;
     }
 
     private void OnTriadPrepUiChanged(bool isActive)
@@ -143,6 +188,29 @@ public sealed partial class Saucy
         _autoOpenedForTriadFlow = true;
     }
 
+    private void UpdateKeyboundAutoOpen()
+    {
+        if (!C.KeyboundBrawlerOpenAutomatically || !C.IsModuleEnabled(ModuleNames.KeyboundBrawler))
+        {
+            _autoOpenedForKeyboundFlow = false;
+            return;
+        }
+
+        if (!KeyboundBrawlerAutomation.IsInActiveMinigame)
+        {
+            _autoOpenedForKeyboundFlow = false;
+            return;
+        }
+
+        if (_autoOpenedForKeyboundFlow)
+        {
+            return;
+        }
+
+        _pluginUi.OpenForKeybound();
+        _autoOpenedForKeyboundFlow = true;
+    }
+
     private static unsafe bool IsTriadFlowActive()
     {
         if (uiReaderPrep.HasMatchRequestUI ||
@@ -155,5 +223,53 @@ public sealed partial class Saucy
         return TriadLocalClientStructs.TryGetRequest(out var _) ||
                TriadLocalClientStructs.TryGetSelDeck(out var _) ||
                TriadLocalClientStructs.TryGetBoard(out var _);
+    }
+
+    private static void TickDutyFinderDefer()
+    {
+        var isPopped = Svc.Condition[ConditionFlag.WaitingForDutyFinder];
+        foreach (var machine in GoldSaucerArcadeMachineHelper.All)
+        {
+            if (!isPopped)
+            {
+                GoldSaucerArcadeRunSession.ClearStopForDutyFinder(machine);
+            }
+            else if (GoldSaucerArcadeMachineHelper.IsEnabled(machine))
+            {
+                GoldSaucerArcadeRunSession.ArmStopForDutyFinder(machine);
+            }
+        }
+
+        if (!isPopped)
+        {
+            return;
+        }
+
+        TriadRunSession.ApplyDutyFinderDeferIfNeeded();
+    }
+
+    private static void TryStartArcadeBellTrip()
+    {
+        if (GoldSaucerGateRunner.IsRunning || RetainerBellTrip.IsActive || !EzThrottler.Throttle("Saucy.BellTrip.Check", 1000))
+        {
+            return;
+        }
+
+        var (machine, inMinigame) =
+            ArcadePlayer.FindEnabled() is { } player ? (player.Machine, (Func<bool>)(() => player.IsInActiveMinigame)) :
+            GoldSaucerArcadeMachineHelper.IsEnabled(GoldSaucerArcadeMachine.Limb) ? (GoldSaucerArcadeMachine.Limb, () => P.LimbManager.IsInActiveMinigame) :
+            GoldSaucerArcadeMachineHelper.IsEnabled(GoldSaucerArcadeMachine.Miner) ? (GoldSaucerArcadeMachine.Miner, () => P.MinerManager.IsInActiveMinigame) :
+            default;
+        if (inMinigame == null ||
+            !GoldSaucerArcadeRunSession.GetSettings(machine).RetainerBellTrips ||
+            !RetainerBellTrip.CanStart ||
+            !ObjectHelper.TryGetRememberedTarget(GoldSaucerArcadeMachineHelper.GetScope(machine), out var baseId, out var position))
+        {
+            return;
+        }
+
+        RetainerBellTrip.Start(
+            (Svc.ClientState.TerritoryType, position, baseId),
+            () => inMinigame() || GoldSaucerRewardHelper.IsVisible() || uiReaderGamesResults.HasResultsUI);
     }
 }

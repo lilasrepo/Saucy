@@ -1,6 +1,7 @@
-using AtkValueType = FFXIVClientStructs.FFXIV.Component.GUI.ValueType; // porting-note(api12): AtkValueType renamed to ValueType in API12 FCS
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Saucy.Framework;
+using Saucy.Resources.Chat;
 using System;
 using static ECommons.GenericHelpers;
 
@@ -46,7 +47,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
         {
             if (pendingProfileDeckId >= 0 && pendingDeckIndex >= 0)
             {
-                TryApplyDeckSelection(addon, pendingProfileDeckId, pendingDeckIndex, pendingSelectMethod);
+                TryApplyDeckSelection(addon, pendingProfileDeckId, pendingSelectMethod);
             }
 
             TryCloseDeckSelectGracefully(addon);
@@ -108,41 +109,45 @@ internal static unsafe partial class TriadDeckSelectAutomation
         }
     }
 
-    private static bool TrySelectGameRecommendedDeck(AtkUnitBase* addon)
+    private static void TickGameRecommendedDeck(AtkUnitBase* addon)
     {
-        TriadDeckLog.Print("[Saucy] Using game recommended deck...");
-        foreach (var buttonId in DeckSelectRecommendedButtonIds)
+        if (recommendedAttempts >= MaxDeckSelectAttemptsPerScreen)
         {
-            if (!TryClickSelectButton(addon, buttonId))
+            if (recommendedAttempts == MaxDeckSelectAttemptsPerScreen)
             {
-                continue;
+                Svc.Chat.PrintError(ChatStrings.CouldNotUseGameRecommendedDeckPickADeckManuallyOrTryAnotherO);
+                recommendedAttempts++;
             }
 
-            addon->Update(0);
-            TryClickConfirmButton(addon);
-            addon->Update(0);
-            confirmedThisScreen = true;
-            if (IsSelectionComplete() || IsSelectionSettled(addon))
-            {
-                ClearPending();
-            }
-
-            return true;
+            return;
         }
 
-        return false;
+        if (!IsSelectionSettled(addon) && AddonButton.TryClick(addon, RecommendedDeckButtonId) && !recommendedClicked)
+        {
+            recommendedClicked = true;
+            TriadDeckLog.Print(LocText.Of(ChatStrings.ResourceManager, nameof(ChatStrings.UsingGameRecommendedDeck)));
+        }
+
+        if (recommendedClicked && IsSelectionSettled(addon))
+        {
+            confirmedThisScreen = true;
+            ClearPending();
+            return;
+        }
+
+        recommendedAttempts++;
+        framesSinceAttempt = DeckSelectRetryCooldownFrames;
     }
 
     private static bool TryBlindDeckSelect(AtkUnitBase* addon)
     {
-        TriadDeckLog.Print("[Saucy] Selecting first deck...");
+        TriadDeckLog.Print(LocText.Of(ChatStrings.ResourceManager, nameof(ChatStrings.SelectingFirstDeck)));
         foreach (var listIndex in new[]
         {
             0, 1, 2, 3, 4
         })
         {
-            TryFireDeckCallback(addon, 1, listIndex);
-            TryFireDeckCallback(addon, 0, listIndex);
+            TryFireDeckCallback(addon, listIndex);
             addon->Update(0);
             TryClickConfirmButton(addon);
             addon->Update(0);
@@ -153,11 +158,10 @@ internal static unsafe partial class TriadDeckSelectAutomation
             }
         }
 
-        confirmedThisScreen = true;
         return false;
     }
 
-    private static void TryFireDeckCallback(AtkUnitBase* addon, int eventId, int deckValue, bool close = false)
+    private static void TryFireDeckCallback(AtkUnitBase* addon, int deckValue, bool close = false)
     {
         try
         {
@@ -166,11 +170,11 @@ internal static unsafe partial class TriadDeckSelectAutomation
             {
                 Type = AtkValueType.Int, Int = deckValue
             };
-            addon->FireCallback((uint)eventId, values, close);
+            addon->FireCallback(1, values, close);
         }
         catch (Exception ex)
         {
-            Svc.Log.Verbose(ex, "[TriadAutomator] Deck callback {0} failed for deck {1}", eventId, deckValue);
+            Svc.Log.Verbose(ex, "[TriadAutomator] Deck callback failed for deck {0}", deckValue);
         }
     }
 
@@ -181,14 +185,7 @@ internal static unsafe partial class TriadDeckSelectAutomation
             return false;
         }
 
-        TryFireDeckCallback(addon, 1, deckValue, true);
-        addon->Update(0);
-        if (IsSelectionComplete() || !IsDeckSelectVisible())
-        {
-            return true;
-        }
-
-        TryFireDeckCallback(addon, 0, deckValue, true);
+        TryFireDeckCallback(addon, deckValue, true);
         addon->Update(0);
         return IsSelectionComplete() || !IsDeckSelectVisible();
     }

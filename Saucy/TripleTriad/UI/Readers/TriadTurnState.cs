@@ -1,31 +1,11 @@
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using Saucy.TripleTriad.Utils;
-using System;
-using AtkValueType = FFXIVClientStructs.FFXIV.Component.GUI.ValueType; // porting-note(api12): AtkValueType renamed to ValueType in API12 FCS
 namespace Saucy.TripleTriad.UI;
 
 internal static class TriadTurnState
 {
     public const int PlayerTurnAtkValueIndex = 23;
-
-    private static readonly string[] TurnBannerMarkers =
-    [
-        " TURN",
-        " TURN'",
-        " TOUR ",
-        " TOUR DE ",
-        " ZUG",
-        " AM ZUG",
-        " TURNO",
-        " TURNO DE ",
-        " VEZ DE ",
-        "のターン",
-        "回合",
-        "턴",
-        " ход",
-        " хід"
-    ];
+    private const int AnimationPendingOffset = 0xF48;
 
     public static unsafe bool ReadIsPlayerTurn(AtkUnitBase* unit)
     {
@@ -38,6 +18,22 @@ internal static class TriadTurnState
         return value.Type == AtkValueType.Int && value.Int == 1;
     }
 
+    private const int ForcedCardOpcode = 6;
+    private const int CommandArgAtkValueIndex = 25;
+
+    public static unsafe int ReadForcedSlot(AtkUnitBase* unit)
+    {
+        if (unit is null || unit->AtkValuesCount <= CommandArgAtkValueIndex ||
+            unit->AtkValues[PlayerTurnAtkValueIndex].Int != ForcedCardOpcode)
+        {
+            return -1;
+        }
+
+        return unit->AtkValues[CommandArgAtkValueIndex].Int;
+    }
+
+    public static unsafe bool IsAnimationPending(AddonTripleTriad* addon) => ((byte*)addon)[AnimationPendingOffset] != 0;
+
     public static bool IsBoardPickPhase(byte turnState) => turnState == (byte)TurnState.NormalMove;
 
     public static bool IsForcedCardPickPhase(byte turnState) => turnState == (byte)TurnState.MaskedMove;
@@ -45,48 +41,4 @@ internal static class TriadTurnState
     public static bool CanBlueAct(byte turnState, bool isPlayerTurn) =>
         IsForcedCardPickPhase(turnState) ||
         (IsBoardPickPhase(turnState) && isPlayerTurn);
-
-    public static unsafe bool IsTurnBannerVisible(AtkUnitBase* unit) =>
-        unit is not null && HasTurnBannerText(unit->RootNode);
-
-    private static unsafe bool HasTurnBannerText(AtkResNode* node)
-    {
-        if (!GUINodeUtils.IsNodeVisible(node))
-        {
-            return false;
-        }
-
-        if ((int)node->Type == (int)NodeType.Text && IsTurnBannerText(GUINodeUtils.GetNodeText(node)))
-        {
-            return true;
-        }
-
-        foreach (var child in GUINodeUtils.GetImmediateChildNodes(node) ?? [])
-        {
-            if (HasTurnBannerText(child))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsTurnBannerText(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 96)
-        {
-            return false;
-        }
-
-        foreach (var marker in TurnBannerMarkers)
-        {
-            if (text.Contains(marker, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }

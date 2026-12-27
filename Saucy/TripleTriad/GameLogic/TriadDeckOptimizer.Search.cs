@@ -1,4 +1,3 @@
-#nullable disable
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -9,8 +8,14 @@ namespace Saucy.TripleTriad.GameLogic;
 
 public partial class TriadDeckOptimizer
 {
-    private void FindDecksScored(TriadGameModifier[] regionMods, List<TriadCard> lockedCards)
+    private void FindDecksScored(List<TriadCard?> lockedCards)
     {
+        if (hasRandomRules)
+        {
+            optimizedDeck = CreateStrongestDeck(PlayerSettingsDB.Get().ownedCards);
+            return;
+        }
+
         var stopwatch = new Stopwatch();
         stopwatch.Start();
 
@@ -19,13 +24,9 @@ public partial class TriadDeckOptimizer
             stopwatch.Stop();
             Logger.WriteLine("Skip deck building, everything was locked");
 
-            optimizedDeck = new(lockedCards);
+            optimizedDeck = new(lockedCards!);
             return;
         }
-
-        var lockOb = new object();
-        var bestScore = 0;
-        var bestDeck = new TriadDeck(PlayerSettingsDB.Get().starterCards);
 
         var slotIterator = new SlotIterator(currentPool, lockedCards);
         var options = new ParallelOptions
@@ -41,13 +42,82 @@ public partial class TriadDeckOptimizer
                 : SaucyParallelism.DeckOptimizerConfiguredThreads.ToString(),
             SaucyParallelism.IsWineHost);
 
-        long lowestPauseIdx = 0;
-        bool canFinishLoop;
         using var threadSolvers = new ThreadLocal<TriadGameSolver>(currentSolver.CreateWorkerCopy);
+
+        var decks = new List<TriadDeck>();
+        var seeds = new List<int>();
+        foreach (var deckInfo in slotIterator.GetDecks(0))
+        {
+            if (deckInfo.IsValid())
+            {
+                decks.Add(new TriadDeck(deckInfo.Cards));
+                seeds.Add(GetRandomSeed(deckInfo.Idx0, deckInfo.Idx1, deckInfo.Idx2, deckInfo.Idx3, deckInfo.Idx4));
+            }
+        }
+
+        var quickScores = RunScoringPass(decks, seeds, options, threadSolvers, QuickPassGamesDiv, true);
+        var ranked = new List<int>();
+        for (var idx = 0; idx < decks.Count; idx++)
+        {
+            if (quickScores[idx] >= 0)
+            {
+                ranked.Add(idx);
+            }
+        }
+
+        ranked.Sort((a, b) => quickScores[b].CompareTo(quickScores[a]));
+        var numFinalists = Math.Min(ranked.Count, Math.Max(MinFinalists, ranked.Count * FinalistPct / 100));
+        var finalDecks = new List<TriadDeck>();
+        var finalSeeds = new List<int>();
+        for (var idx = 0; idx < numFinalists; idx++)
+        {
+            finalDecks.Add(decks[ranked[idx]]);
+            finalSeeds.Add(seeds[ranked[idx]]);
+        }
+
+        var finalScores = RunScoringPass(finalDecks, finalSeeds, options, threadSolvers, 1, false);
+        var bestIdx = -1;
+        for (var idx = 0; idx < finalScores.Length; idx++)
+        {
+            if (finalScores[idx] >= 0 && (bestIdx < 0 || finalScores[idx] > finalScores[bestIdx]))
+            {
+                bestIdx = idx;
+            }
+        }
+
+        TriadDeck? bestDeck;
+        if (bestIdx >= 0)
+        {
+            bestDeck = finalDecks[bestIdx];
+            OnFoundDeck?.Invoke(bestDeck, 1.0f * finalScores[bestIdx] / (numGamesToPlay * 2));
+        }
+        else
+        {
+            bestDeck = ranked.Count > 0 ? decks[ranked[0]] : bAbort ? null : new TriadDeck(PlayerSettingsDB.Get().starterCards);
+        }
+
+        Logger.WriteLine($"Deck search: {ranked.Count} decks ranked on {numGamesToPlay / QuickPassGamesDiv} games, top {numFinalists} re-scored on {numGamesToPlay}");
+
+        stopwatch.Stop();
+        Logger.WriteLine($"Building list of decks: {stopwatch.ElapsedMilliseconds}ms, num:{numPossibleDecks}");
+        optimizedDeck = bestDeck;
+    }
+
+    private const int QuickPassGamesDiv = 10;
+    private const int FinalistPct = 2;
+    private const int MinFinalists = 50;
+
+    private int[] RunScoringPass(List<TriadDeck> decks, List<int> seeds, ParallelOptions options, ThreadLocal<TriadGameSolver> threadSolvers,
+                                 int numGamesDiv, bool reportProgress)
+    {
+        var scores = new int[decks.Count];
+        Array.Fill(scores, -1);
+        var lockOb = new object();
+        var bestScore = 0;
+        bool canFinishLoop;
         do
         {
-            var deckBatch = new List<SlotIterator.ItemInfo>(slotIterator.GetDecks(lowestPauseIdx));
-            var loopResult = Parallel.ForEach(deckBatch, options, (deckInfo, state) =>
+            var loopResult = Parallel.For(0, decks.Count, options, (idx, state) =>
             {
                 if (IsPaused)
                 {
@@ -61,14 +131,25 @@ public partial class TriadDeckOptimizer
                     return;
                 }
 
-                if (!deckInfo.IsValid())
+                if (scores[idx] >= 0)
                 {
                     return;
                 }
 
-                var randomSeed = GetRandomSeed(deckInfo.Idx0, deckInfo.Idx1, deckInfo.Idx2, deckInfo.Idx3, deckInfo.Idx4);
-                var testDeck = new TriadDeck(deckInfo.Cards);
-                var testScore = GetDeckScore(threadSolvers.Value, testDeck, randomSeed, 1);
+                var testScore = GetDeckScore(threadSolvers.Value!, decks[idx], seeds[idx], numGamesDiv);
+                // A pause or abort cuts GetDeckScore short; a partial score must not count.
+                if (IsPaused || bAbort)
+                {
+                    return;
+                }
+
+                scores[idx] = testScore;
+                if (!reportProgress)
+                {
+                    return;
+                }
+
+                Interlocked.Increment(ref numTestedDecks);
                 if (testScore > bestScore)
                 {
                     lock (lockOb)
@@ -76,31 +157,22 @@ public partial class TriadDeckOptimizer
                         if (testScore > bestScore)
                         {
                             bestScore = testScore;
-                            bestDeck = testDeck;
-
-                            var estWinChance = 1.0f * testScore / (numGamesToPlay * 2);
-                            OnFoundDeck?.Invoke(testDeck, estWinChance);
+                            OnFoundDeck?.Invoke(decks[idx], 1.0f * testScore * numGamesDiv / (numGamesToPlay * 2));
                         }
                     }
                 }
-
-                Interlocked.Increment(ref numTestedDecks);
             });
 
             if (IsPaused)
             {
                 loopPauseEvent.WaitOne();
-                lowestPauseIdx += loopResult.LowestBreakIteration ?? 0;
-                Interlocked.Exchange(ref numTestedDecks, Math.Min(lowestPauseIdx, numPossibleDecks));
             }
 
             canFinishLoop = bAbort || loopResult.IsCompleted || loopResult.LowestBreakIteration == null;
         }
         while (!canFinishLoop);
 
-        stopwatch.Stop();
-        Logger.WriteLine($"Building list of decks: {stopwatch.ElapsedMilliseconds}ms, num:{numPossibleDecks}");
-        optimizedDeck = bestDeck;
+        return scores;
     }
 
     public int GetProgress()
@@ -121,6 +193,11 @@ public partial class TriadDeckOptimizer
         {
             loopPauseEvent.Reset();
             IsPaused = true;
+            // An abort that lands between the two lines above would leave the search asleep for good.
+            if (bAbort)
+            {
+                loopPauseEvent.Set();
+            }
         }
         else if (!wantsPaused && IsPaused)
         {
@@ -189,14 +266,14 @@ public partial class TriadDeckOptimizer
         private readonly bool[] isSlotCommon = new bool[numSlots];
         public TriadCard[][] slotLists = new TriadCard[numSlots][];
 
-        public SlotIterator(CardPool cardPool, List<TriadCard> lockedCards)
+        public SlotIterator(CardPool cardPool, List<TriadCard?> lockedCards)
         {
             for (var idx = 0; idx < numSlots; idx++)
             {
                 slotLists[idx] =
                     (cardPool.deckSlotTypes[idx] == DeckSlotCommon) ? cardPool.commonList :
                     (cardPool.deckSlotTypes[idx] >= 0) ? cardPool.priorityLists[cardPool.deckSlotTypes[idx]] :
-                    [lockedCards[idx]];
+                    [lockedCards[idx]!];
 
                 isSlotCommon[idx] = (cardPool.deckSlotTypes[idx] == DeckSlotCommon);
             }
@@ -265,10 +342,10 @@ public partial class TriadDeckOptimizer
             }
 
             public readonly bool IsValid() =>
-                (Cards[0] != Cards[1]) && (Cards[0] != Cards[2]) && (Cards[0] != Cards[3]) && (Cards[0] != Cards[4]) &&
-                (Cards[1] != Cards[2]) && (Cards[1] != Cards[3]) && (Cards[1] != Cards[4]) &&
-                (Cards[2] != Cards[3]) && (Cards[2] != Cards[4]) &&
-                (Cards[3] != Cards[4]);
+                !ReferenceEquals(Cards[0], Cards[1]) && !ReferenceEquals(Cards[0], Cards[2]) && !ReferenceEquals(Cards[0], Cards[3]) && !ReferenceEquals(Cards[0], Cards[4]) &&
+                !ReferenceEquals(Cards[1], Cards[2]) && !ReferenceEquals(Cards[1], Cards[3]) && !ReferenceEquals(Cards[1], Cards[4]) &&
+                !ReferenceEquals(Cards[2], Cards[3]) && !ReferenceEquals(Cards[2], Cards[4]) &&
+                !ReferenceEquals(Cards[3], Cards[4]);
         }
     }
 }

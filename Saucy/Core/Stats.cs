@@ -8,9 +8,21 @@ public class Stats
     public int AirForceGamesPlayed = 0;
 
     public int AirForceMGP = 0;
+    public int BrawlerGamesPlayed = 0;
+    public int BrawlerMGP = 0;
+    public int BrawlerMGC = 0;
+    public int ChocoboRaceMGP = 0;
+    public int ChocoboRacesRun = 0;
+    public int ChocoboRaceWins = 0;
+    public int MahjongMatches = 0;
+    public int MahjongWins = 0;
     public int CardsDroppedWithSaucy = 0;
 
     public Dictionary<uint, int> CardsWon = [];
+
+    public int CupMatches = 0;
+    public int CupWins = 0;
+    public int CupPoints = 0;
 
     public int CuffBruisings = 0;
 
@@ -35,7 +47,32 @@ public class Stats
 
     public int MGPWon = 0;
 
+    public int StrikerGamesPlayed = 0;
+    public int StrikerMGP = 0;
+    public int TossGamesPlayed = 0;
+    public int TossMGP = 0;
+    public int PawGamesPlayed = 0;
+    public int PawMGP = 0;
+
+    public int MinerGamesPlayed = 0;
+
+    public int MinerMGP = 0;
+
     public Dictionary<string, int> NPCsPlayed = [];
+
+    public int TournamentFirstPlaces = 0;
+
+    public int TournamentMGP = 0;
+
+    public int TournamentsPlayed = 0;
+
+    public int TournamentTopThrees = 0;
+
+    public void AddCardDrop(uint cardId)
+    {
+        CardsDroppedWithSaucy++;
+        CardsWon[cardId] = CardsWon.GetValueOrDefault(cardId) + 1;
+    }
 }
 
 public static class StatsBonusHelper
@@ -69,7 +106,12 @@ internal static class StatsSessionClock
     private static DateTime? triadSinceUtc;
     private static DateTime? cuffSinceUtc;
     private static DateTime? limbSinceUtc;
+    private static DateTime? minerSinceUtc;
     private static DateTime? airForceSinceUtc;
+    private static DateTime? brawlerSinceUtc;
+    private static DateTime? chocoboRacingSinceUtc;
+    private static DateTime? mahjongSinceUtc;
+    private static readonly DateTime?[] MachineSinceUtc = new DateTime?[GoldSaucerArcadeMachineHelper.All.Length];
 
     public static void MarkTriadActive() => Mark(ref triadSinceUtc);
 
@@ -77,14 +119,26 @@ internal static class StatsSessionClock
 
     public static void MarkLimbActive() => Mark(ref limbSinceUtc);
 
+    public static void MarkMinerActive() => Mark(ref minerSinceUtc);
+
     public static void MarkAirForceActive() => Mark(ref airForceSinceUtc);
+    public static void MarkBrawlerActive() => Mark(ref brawlerSinceUtc);
+    public static void MarkChocoboRacingActive() => Mark(ref chocoboRacingSinceUtc);
+    public static void MarkMahjongActive() => Mark(ref mahjongSinceUtc);
+
+    public static void MarkMachineActive(GoldSaucerArcadeMachine machine) => Mark(ref MachineSinceUtc[(int)machine]);
 
     public static void ResetAll()
     {
         triadSinceUtc = null;
         cuffSinceUtc = null;
         limbSinceUtc = null;
+        minerSinceUtc = null;
         airForceSinceUtc = null;
+        brawlerSinceUtc = null;
+        chocoboRacingSinceUtc = null;
+        mahjongSinceUtc = null;
+        Array.Clear(MachineSinceUtc);
     }
 
     public static double GetTriadElapsedHours() => GetElapsedHours(triadSinceUtc);
@@ -93,7 +147,14 @@ internal static class StatsSessionClock
 
     public static double GetLimbElapsedHours() => GetElapsedHours(limbSinceUtc);
 
+    public static double GetMinerElapsedHours() => GetElapsedHours(minerSinceUtc);
+
     public static double GetAirForceElapsedHours() => GetElapsedHours(airForceSinceUtc);
+    public static double GetBrawlerElapsedHours() => GetElapsedHours(brawlerSinceUtc);
+    public static double GetChocoboRacingElapsedHours() => GetElapsedHours(chocoboRacingSinceUtc);
+    public static double GetMahjongElapsedHours() => GetElapsedHours(mahjongSinceUtc);
+
+    public static double GetMachineElapsedHours(GoldSaucerArcadeMachine machine) => GetElapsedHours(MachineSinceUtc[(int)machine]);
 
     private static void Mark(ref DateTime? sinceUtc) => sinceUtc ??= DateTime.UtcNow;
 

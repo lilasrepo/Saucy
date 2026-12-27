@@ -12,21 +12,15 @@ namespace Saucy.OtherGames;
 
 public unsafe class SliceIsRight : Module
 {
+    public override string InternalName => ModuleNames.SliceIsRight;
     private const float MaxDistance = 30f;
 
-    // Bamboo telegraphs activate ~5s after the helper spawns, then resolve ~7s later (Boss Mod timing).
     private const double TelegraphDelaySeconds = 5;
     private const double TelegraphDurationSeconds = 7;
 
-    // EventObj GimmickId values (original working detection via GameObject+0x80).
     private const uint GimmickSingleRect = 2010777;
     private const uint GimmickDoubleRect = 2010778;
     private const uint GimmickCircle = 2010779;
-
-    // Boss Mod helper actor OIDs, exposed as BaseId on spawned helpers.
-    private const uint HelperSingleRectOid = 0x1EAE99;
-    private const uint HelperDoubleRectOid = 0x1EAE9A;
-    private const uint HelperCircleOid = 0x1EAE9B;
 
     private static uint colourBlue;
     private static uint colourGreen;
@@ -81,8 +75,6 @@ public unsafe class SliceIsRight : Module
         EnsureColours();
         PruneDespawnedObjects();
 
-        // Draw into a fullscreen overlay window's draw list, the same pattern the other gate
-        // overlays use. ImGui.GetForegroundDrawList() produced no visible output here under Dalamud.
         using var overlay = new ImGuiLayout.FullscreenOverlayScope("slice", (ImGuiWindowFlags)787337);
         if (!overlay.Success)
         {
@@ -112,35 +104,23 @@ public unsafe class SliceIsRight : Module
             return false;
         }
 
-        // Telegraph shape is BaseId on EventObj (2010777–2010779). GimmickId is unused on current clients.
-        if (gameObject.ObjectKind == ObjectKind.EventObj)
+        if (gameObject.DataId is >= GimmickSingleRect and <= GimmickCircle)
         {
-            if (gameObject.DataId is >= GimmickSingleRect and <= GimmickCircle)
-            {
-                helperType = gameObject.DataId;
-                return true;
-            }
-
-            // porting-note(api12/C): GameObject.GimmickId is a 7.5 field @0x80 (no named member in API12 FCS). Raw read, runtime-pending; comment above notes it's unused on current clients (BaseId path covers detection).
-            var gimmickId = *(uint*)((byte*)gameObject.Address + 0x80);
-            if (gimmickId is >= GimmickSingleRect and <= GimmickCircle)
-            {
-                helperType = gimmickId;
-                return true;
-            }
+            helperType = gameObject.DataId;
+            return true;
         }
 
-        helperType = gameObject.DataId switch
+        if (gameObject.ObjectKind == ObjectKind.EventObj &&
+            ((GameObject*)gameObject.Address)->GetGimmickId() is var gimmickId and >= GimmickSingleRect and <= GimmickCircle)
         {
-            HelperSingleRectOid or GimmickSingleRect => GimmickSingleRect,
-            HelperDoubleRectOid or GimmickDoubleRect => GimmickDoubleRect,
-            HelperCircleOid or GimmickCircle => GimmickCircle,
-            var _ => 0
-        };
-        return helperType != 0;
+            helperType = gimmickId;
+            return true;
+        }
+
+        return false;
     }
 
-    private static void RenderObject(ImDrawListPtr drawList, IGameObject gameObject, uint helperType, float? radius = null)
+    private static void RenderObject(ImDrawListPtr drawList, IGameObject gameObject, uint helperType)
     {
         if (ObjectsAndSpawnTime.TryGetValue(gameObject.GameObjectId, out var firstSeen))
         {
@@ -149,23 +129,19 @@ public unsafe class SliceIsRight : Module
                 return;
             }
 
-            float length;
             switch (helperType)
             {
                 case GimmickSingleRect:
-                    length = (float)((double?)radius ?? 25.0);
-                    DrawRectWorld(drawList, gameObject, gameObject.Rotation + HalfPi, length, 5f, colourBlue);
+                    DrawRectWorld(drawList, gameObject, gameObject.Rotation + HalfPi, 25f, 5f, colourBlue);
                     break;
                 case GimmickDoubleRect:
-                    length = (float)((double?)radius ?? 25.0);
                     var rotation1 = gameObject.Rotation + HalfPi;
                     var rotation2 = gameObject.Rotation - HalfPi;
-                    DrawRectWorld(drawList, gameObject, rotation1, length, 5f, colourGreen);
-                    DrawRectWorld(drawList, gameObject, rotation2, length, 5f, colourGreen);
+                    DrawRectWorld(drawList, gameObject, rotation1, 25f, 5f, colourGreen);
+                    DrawRectWorld(drawList, gameObject, rotation2, 25f, 5f, colourGreen);
                     break;
                 case GimmickCircle:
-                    length = (float)((double?)radius ?? 11.0);
-                    DrawFilledCircleWorld(drawList, gameObject, length, colourRed);
+                    DrawFilledCircleWorld(drawList, gameObject, 11f, colourRed);
                     break;
             }
         }

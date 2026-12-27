@@ -1,6 +1,7 @@
 using Dalamud.Utility;
 using Lumina.Excel.Sheets;
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Linq;
 using TriadNpcSheet = Lumina.Excel.Sheets.TripleTriad;
@@ -10,8 +11,6 @@ public partial class GameDataLoader
 {
     private bool ParseNpcs()
     {
-        var npcDB = TriadNpcDB.Get();
-
         var cardDB = TriadCardDB.Get();
         var modDB = TriadGameModifierDB.Get();
 
@@ -34,6 +33,7 @@ public partial class GameDataLoader
         }
 
         var mapTriadNpcData = new Dictionary<uint, NpcIds>();
+        var mapTriadNpcBaseIds = new Dictionary<uint, HashSet<uint>>();
         var sheetNpcNames = Svc.Data.GetExcelSheet<ENpcResident>();
         var sheetENpcBase = Svc.Data.GetExcelSheet<ENpcBase>();
         if (sheetNpcNames != null && sheetENpcBase != null)
@@ -41,15 +41,25 @@ public partial class GameDataLoader
             foreach (var rowData in sheetENpcBase)
             {
                 var triadId = rowData.ENpcData.FirstOrDefault(x => listTriadIds.Contains(x.RowId));
-                if (triadId.RowId != 0 && !mapTriadNpcData.ContainsKey(triadId.RowId))
+                if (triadId.RowId != 0)
                 {
-                    var rowName = sheetNpcNames.GetRowOrDefault(rowData.RowId);
-                    if (rowName != null)
+                    if (!mapTriadNpcBaseIds.TryGetValue(triadId.RowId, out var baseIds))
                     {
-                        mapTriadNpcData.Add(triadId.RowId, new()
+                        baseIds = [];
+                        mapTriadNpcBaseIds.Add(triadId.RowId, baseIds);
+                    }
+
+                    baseIds.Add(rowData.RowId);
+                    if (!mapTriadNpcData.ContainsKey(triadId.RowId))
+                    {
+                        var rowName = sheetNpcNames.GetRowOrDefault(rowData.RowId);
+                        if (rowName != null)
                         {
-                            ENpcId = rowData.RowId, TriadNpcId = triadId.RowId, Name = rowName.Value.Singular.ToString()
-                        });
+                            mapTriadNpcData.Add(triadId.RowId, new()
+                            {
+                                ENpcId = rowData.RowId, TriadNpcId = triadId.RowId, Name = rowName.Value.Singular.ToString()
+                            });
+                        }
                     }
                 }
             }
@@ -155,10 +165,11 @@ public partial class GameDataLoader
             }
 
             var npcIdData = mapTriadNpcData[rowData.RowId];
-            var npcOb = new TriadNpc(nameLocId, listRules, cardsFixed, cardsVariable)
+            var npcOb = new TriadNpc(nameLocId, npcIdData.ENpcId, listRules, cardsFixed, cardsVariable)
             {
                 Name = npcIdData.Name
             };
+            npcOb.BaseIDs.UnionWith(mapTriadNpcBaseIds[rowData.RowId]);
             npcOb.OnNameUpdated();
             nameLocId++;
 
@@ -176,36 +187,6 @@ public partial class GameDataLoader
             }
 
             mapENpcCache.Add(npcIdData.ENpcId, newCachedData);
-        }
-
-        return true;
-    }
-
-    private bool ParseNpcUnlockQuests()
-    {
-        var npcSheet = Svc.Data.GetExcelSheet<TriadNpcSheet>();
-        if (npcSheet == null)
-        {
-            return true;
-        }
-
-        foreach (var row in npcSheet)
-        {
-            if (row.RowId == 0)
-            {
-                continue;
-            }
-
-            foreach (var questRef in row.PreviousQuest)
-            {
-                if (questRef.RowId == 0)
-                {
-                    continue;
-                }
-
-                mapNpcUnlockQuestId[row.RowId] = questRef.RowId;
-                break;
-            }
         }
 
         return true;
@@ -240,6 +221,7 @@ public partial class GameDataLoader
                         npcCache.mapRawCoords = [row.X, row.Y, row.Z];
                         npcCache.mapId = row.Map.RowId;
                         npcCache.territoryId = row.Territory.RowId;
+                        npcCache.levelTerritoryId = row.Territory.RowId;
                     }
                 }
             }
@@ -378,18 +360,13 @@ public partial class GameDataLoader
                 triadId = (int)kvp.Value.triadId,
                 ENpcBaseId = kvp.Key
             };
-            if (mapNpcUnlockQuestId.TryGetValue(kvp.Value.triadId, out var unlockQuestId))
-            {
-                gameNpcOb.UnlockQuestId = unlockQuestId;
-                gameNpcOb.UnlockQuestName = Svc.Data.GetExcelSheet<Quest>()?.GetRowOrDefault(unlockQuestId)?.Name.ToString();
-            }
             if (!mapNpcAchievementId.TryGetValue(kvp.Value.triadId, out gameNpcOb.achievementId))
             {
                 Svc.Log.Info($"Failed to find achievId for triadId:{kvp.Value.triadId}");
             }
 
             gameNpcOb.matchFee = kvp.Value.matchFee;
-            gameNpcOb.TerritoryId = kvp.Value.territoryId;
+            gameNpcOb.TerritoryId = kvp.Value.levelTerritoryId;
             if (kvp.Value.mapCoords != null)
             {
                 gameNpcOb.Location = new(kvp.Value.territoryId, kvp.Value.mapId, kvp.Value.mapCoords[0], kvp.Value.mapCoords[1]);
@@ -441,7 +418,65 @@ public partial class GameDataLoader
         foreach (var npc in TriadNpcDB.Get().npcs)
         {
             npc?.Name = FixNameCasing(npc.Name, excludedList);
+            npc?.ClientName = npc.Name;
         }
+    }
+
+    private static readonly string[] NameCasingExclusions = ["the", "goe", "van", "des", "sas", "yae", "tol", "der", "rem"];
+
+    // In place: running sessions hold references to these objects.
+    public static void ApplyNameLanguage()
+    {
+        if (dataLoader?.IsDataReady != true)
+        {
+            return;
+        }
+
+        var language = ResolveSheetLanguage(Resources.Localization.Current);
+        var cardNames = Svc.Data.GetExcelSheet<TripleTriadCard>(language);
+        foreach (var card in TriadCardDB.Get().cards)
+        {
+            if (card != null && cardNames.GetRowOrDefault((uint)card.Id) is { } row)
+            {
+                card.Name = FixNameCasing(row.Name.ToString(), NameCasingExclusions);
+            }
+        }
+
+        var npcNames = Svc.Data.GetExcelSheet<ENpcResident>(language);
+        foreach (var npc in TriadNpcDB.Get().npcs)
+        {
+            if (npc != null && npcNames.GetRowOrDefault(npc.ENpcId) is { } row)
+            {
+                npc.Name = FixNameCasing(row.Singular.ToString(), NameCasingExclusions);
+                npc.OnNameUpdated();
+            }
+        }
+
+        var ruleNames = Svc.Data.GetExcelSheet<TripleTriadRule>(language);
+        var mods = TriadGameModifierDB.Get().mods;
+        for (var idx = 0; idx < mods.Count && idx < ruleLogicToLuminaMap.Length; idx++)
+        {
+            mods[idx].DisplayName = ruleNames.GetRowOrDefault(ruleLogicToLuminaMap[idx])?.Name.ToString() ?? mods[idx].DisplayName;
+        }
+    }
+
+    // Regional clients only ship their own language sheets.
+    private static Dalamud.Game.ClientLanguage ResolveSheetLanguage(CultureInfo culture)
+    {
+        var client = Svc.ClientState.ClientLanguage;
+        if (client is not (Dalamud.Game.ClientLanguage.Japanese or Dalamud.Game.ClientLanguage.English or Dalamud.Game.ClientLanguage.German or Dalamud.Game.ClientLanguage.French))
+        {
+            return client;
+        }
+
+        return culture.TwoLetterISOLanguageName switch
+        {
+            "ja" => Dalamud.Game.ClientLanguage.Japanese,
+            "de" => Dalamud.Game.ClientLanguage.German,
+            "fr" => Dalamud.Game.ClientLanguage.French,
+            "en" => Dalamud.Game.ClientLanguage.English,
+            _ => client,
+        };
     }
 
     private static string NormalizeCardItemName(string itemName)
@@ -503,7 +538,7 @@ public partial class GameDataLoader
 
                 if (char.IsLower(tokens[idx], 0))
                 {
-                    tokens[idx] = tokens[idx][..1].ToUpper() + tokens[idx][1..];
+                    tokens[idx] = tokens[idx][..1].ToUpper(CultureInfo.CurrentCulture) + tokens[idx][1..];
                     numChangedTokens++;
                 }
             }
@@ -529,6 +564,7 @@ public partial class GameDataLoader
         public List<int> rewardCardIds = [];
 
         public uint[]? rewardItems;
+        public uint levelTerritoryId;
         public uint territoryId;
         public uint triadId;
     }
