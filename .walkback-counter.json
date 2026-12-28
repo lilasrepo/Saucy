@@ -4,7 +4,10 @@
     "Saucy.sln": 1,
     "Saucy/CuffACur/CufModule.cs": 1,
     "Saucy/Extensions.cs": 1,
-    "Saucy/TripleTriad/UI/Readers/GsCardListCompat.cs": 1
+    "Saucy/Games/ChocoboRacing/ChocoboRaceDriver.cs": 1,
+    "Saucy/Saucy.csproj": 1,
+    "Saucy/TripleTriad/UI/Readers/GsCardListCompat.cs": 1,
+    "Saucy/packages.lock.json": 1
   },
   "schema_version": 1
 }

@@ -221,6 +221,11 @@ public sealed partial class Saucy : IDalamudPlugin
             PrepareTriadSessionForPluginUnload();
             _triadCollectionHost?.Dispose();
             YesAlready.ResumeIfPausedBySaucy();
+            if (travelCommandRoute is { IsCompleted: false })
+            {
+                MappingTheRealm.Stop();
+            }
+
             SubscriptionManager.DisposeAll();
             TriadMapNavigation.CancelActiveNavigation();
             _triadCollectionHost = null;
