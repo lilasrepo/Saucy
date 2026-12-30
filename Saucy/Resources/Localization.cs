@@ -39,7 +39,7 @@ internal static class Localization
 
     internal static void Apply()
     {
-        var code = string.IsNullOrEmpty(C.Language) ? Svc.PluginInterface.UiLanguage : C.Language;
+        var code = string.IsNullOrEmpty(C.Language) ? (Svc.PluginInterface.UiLanguage is "zh" ? "tw" : Svc.PluginInterface.UiLanguage) : C.Language; // TC: Dalamud reports "zh" on a Traditional Chinese Windows when no language was chosen
         Current = ResolveCulture(code);
 
         foreach (var property in CultureProperties.Value)
